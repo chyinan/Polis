@@ -180,7 +180,7 @@ type NotificationDispatchReceipt struct {
 }
 
 func (k *Kernel) TXTestNotification(ctx context.Context, s Scope, key, adapter string) (NotificationTestReceipt, error) {
-	route, err := k.loadEnabledNotificationRoute(ctx, s.company, adapter)
+	route, err := k.loadNotificationRouteForTest(ctx, s.company, adapter)
 	if err != nil {
 		return NotificationTestReceipt{}, err
 	}
@@ -193,6 +193,7 @@ func (k *Kernel) TXTestNotification(ctx context.Context, s Scope, key, adapter s
 	if errCode != "" {
 		errCodePtr = &errCode
 	}
+	routeStatus := notificationRouteStatusForOutcome(route.Enabled, state)
 	receipt, err := k.TXWrite(ctx, s, nil, key, "notification.test", map[string]any{"adapter": route.Adapter, "state": state, "errorCode": errCode}, func(tx pgx.Tx) (Receipt, error) {
 		intentID := newID()
 		if _, err := tx.Exec(ctx, `INSERT INTO notification_intents(company_id,id,event_kind,subject_id,payload,state) VALUES($1,$2,'notification.test',$2,$3::jsonb,$4)`, s.company, intentID, rawPayload, intentState); err != nil {
@@ -200,6 +201,9 @@ func (k *Kernel) TXTestNotification(ctx context.Context, s Scope, key, adapter s
 		}
 		deliveryID := intentID
 		if _, err := tx.Exec(ctx, `INSERT INTO notification_deliveries(company_id,id,intent_id,adapter,state,error_code) VALUES($1,$2,$3,$4,$5,$6)`, s.company, deliveryID, intentID, route.Adapter, deliveryState, errCodePtr); err != nil {
+			return Receipt{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE notification_routes SET status=$3,updated_at=clock_timestamp() WHERE company_id=$1 AND adapter=$2`, s.company, route.Adapter, routeStatus); err != nil {
 			return Receipt{}, err
 		}
 		return Receipt{ID: intentID, Status: deliveryState}, nil
@@ -252,6 +256,10 @@ func (k *Kernel) TXDispatchPendingNotifications(ctx context.Context, s Scope, ad
 			state, errCode, _ := k.executeNotificationSend(ctx, s.company, route, intent.EventKind, intent.Payload)
 			if insErr := k.insertNotificationDeliveryResult(ctx, s.company, intent.ID, route.Adapter, state, errCode); insErr != nil {
 				return NotificationDispatchReceipt{}, insErr
+			}
+			routeStatus := notificationRouteStatusForOutcome(route.Enabled, state)
+			if _, upErr := k.pool.Exec(ctx, `UPDATE notification_routes SET status=$3,updated_at=clock_timestamp() WHERE company_id=$1 AND adapter=$2`, s.company, route.Adapter, routeStatus); upErr != nil {
+				return NotificationDispatchReceipt{}, upErr
 			}
 			handled = true
 			receipt.Dispatched++
@@ -306,18 +314,24 @@ ON CONFLICT DO NOTHING`, companyID, newID(), intentID, adapter, state, errCodePt
 }
 
 func (k *Kernel) refreshNotificationIntentState(ctx context.Context, companyID, intentID string) error {
-	var delivered, failed, total int
-	if err := k.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state='delivered'), count(*) FILTER (WHERE state='failed' OR state='unknown'), count(*) FROM notification_deliveries WHERE company_id=$1 AND intent_id=$2`, companyID, intentID).Scan(&delivered, &failed, &total); err != nil {
+	var enabledRoutes int
+	if err := k.pool.QueryRow(ctx, `SELECT count(*) FROM notification_routes WHERE company_id=$1 AND enabled`, companyID).Scan(&enabledRoutes); err != nil {
+		return err
+	}
+	if enabledRoutes == 0 {
+		_, err := k.pool.Exec(ctx, `UPDATE notification_intents SET state='pending' WHERE company_id=$1 AND id=$2`, companyID, intentID)
+		return err
+	}
+	var satisfiedRoutes int
+	if err := k.pool.QueryRow(ctx, `SELECT count(DISTINCT d.adapter)
+FROM notification_deliveries d
+JOIN notification_routes r ON r.company_id=d.company_id AND r.adapter=d.adapter AND r.enabled
+WHERE d.company_id=$1 AND d.intent_id=$2 AND d.state='delivered'`, companyID, intentID).Scan(&satisfiedRoutes); err != nil {
 		return err
 	}
 	state := "pending"
-	switch {
-	case delivered > 0:
+	if satisfiedRoutes >= enabledRoutes {
 		state = "delivered"
-	case total > 0 && failed == total:
-		state = "failed"
-	case total > 0:
-		state = "pending"
 	}
 	_, err := k.pool.Exec(ctx, `UPDATE notification_intents SET state=$3 WHERE company_id=$1 AND id=$2`, companyID, intentID, state)
 	return err
@@ -348,6 +362,32 @@ func (k *Kernel) loadEnabledNotificationRoutes(ctx context.Context, companyID, a
 		return nil, err
 	}
 	return routes, nil
+}
+
+func (k *Kernel) loadNotificationRouteForTest(ctx context.Context, companyID, adapter string) (notificationRouteRecord, error) {
+	adapter = strings.TrimSpace(adapter)
+	if adapter != "" {
+		var route notificationRouteRecord
+		err := k.pool.QueryRow(ctx, `SELECT id,adapter,enabled,destination,status,config FROM notification_routes WHERE company_id=$1 AND adapter=$2`, companyID, adapter).Scan(&route.ID, &route.Adapter, &route.Enabled, &route.Destination, &route.Status, &route.Config)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return notificationRouteRecord{}, core.ConflictError{Reason: "notification route is not configured", CurrentState: "missing"}
+		}
+		if err != nil {
+			return notificationRouteRecord{}, err
+		}
+		return route, nil
+	}
+	return k.loadEnabledNotificationRoute(ctx, companyID, "")
+}
+
+func notificationRouteStatusForOutcome(enabled bool, state string) string {
+	if !enabled {
+		return "unverified"
+	}
+	if state == "delivered" {
+		return "ready"
+	}
+	return "failed"
 }
 
 func (k *Kernel) loadEnabledNotificationRoute(ctx context.Context, companyID, adapter string) (notificationRouteRecord, error) {
