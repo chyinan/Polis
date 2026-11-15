@@ -245,11 +245,11 @@ func (k *Kernel) TXDispatchPendingNotifications(ctx context.Context, s Scope, ad
 	for _, intent := range intents {
 		handled := false
 		for _, route := range routes {
-			exists, exErr := k.notificationDeliveryExists(ctx, s.company, intent.ID, route.Adapter)
+			delivered, exErr := k.notificationDeliveryDelivered(ctx, s.company, intent.ID, route.Adapter)
 			if exErr != nil {
 				return NotificationDispatchReceipt{}, exErr
 			}
-			if exists {
+			if delivered {
 				handled = true
 				continue
 			}
@@ -297,9 +297,9 @@ func (k *Kernel) listPendingNotificationIntents(ctx context.Context, companyID s
 	return items, rows.Err()
 }
 
-func (k *Kernel) notificationDeliveryExists(ctx context.Context, companyID, intentID, adapter string) (bool, error) {
+func (k *Kernel) notificationDeliveryDelivered(ctx context.Context, companyID, intentID, adapter string) (bool, error) {
 	var exists bool
-	err := k.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries WHERE company_id=$1 AND intent_id=$2 AND adapter=$3)`, companyID, intentID, adapter).Scan(&exists)
+	err := k.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries WHERE company_id=$1 AND intent_id=$2 AND adapter=$3 AND state='delivered')`, companyID, intentID, adapter).Scan(&exists)
 	return exists, err
 }
 
@@ -308,8 +308,7 @@ func (k *Kernel) insertNotificationDeliveryResult(ctx context.Context, companyID
 	if errCode != "" {
 		errCodePtr = &errCode
 	}
-	_, err := k.pool.Exec(ctx, `INSERT INTO notification_deliveries(company_id,id,intent_id,adapter,state,error_code) VALUES($1,$2,$3,$4,$5,$6)
-ON CONFLICT DO NOTHING`, companyID, newID(), intentID, adapter, state, errCodePtr)
+	_, err := k.pool.Exec(ctx, `INSERT INTO notification_deliveries(company_id,id,intent_id,adapter,state,error_code) VALUES($1,$2,$3,$4,$5,$6)`, companyID, newID(), intentID, adapter, state, errCodePtr)
 	return err
 }
 
