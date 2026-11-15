@@ -356,7 +356,7 @@ export type MissionCommandReceipt = Readonly<{
 
 export type CompanyCommandType = 'company.create' | 'company.update' | 'company.archive' | 'runtime.settings.update' | 'notification.route.update';
 
-export type CompanyCommandResultState = 'active' | 'archived' | 'restart_required';
+export type CompanyCommandResultState = 'active' | 'archived' | 'restart_required' | 'unverified' | 'configured' | 'ready' | 'failed';
 
 export type CompanyCommandReceipt = Readonly<{
   commandId: string;

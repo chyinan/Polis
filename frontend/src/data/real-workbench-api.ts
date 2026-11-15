@@ -466,7 +466,13 @@ function validateCommandReceipt(raw: unknown, expectedType: MissionCommandReceip
 }
 
 function validateCompanyCommandReceipt(raw: unknown, expectedType: CompanyCommandReceipt['commandType']): CompanyCommandReceipt {
-  if (!isRecord(raw) || typeof raw.commandId !== 'string' || raw.commandType !== expectedType || raw.targetType !== 'company' || typeof raw.targetId !== 'string' || typeof raw.requestId !== 'string' || raw.accepted !== true || typeof raw.acceptedAt !== 'string' || (raw.resultingState !== 'active' && raw.resultingState !== 'archived' && raw.resultingState !== 'restart_required')) {
+  if (!isRecord(raw) || typeof raw.commandId !== 'string' || raw.commandType !== expectedType || raw.targetType !== 'company' || typeof raw.targetId !== 'string' || typeof raw.requestId !== 'string' || raw.accepted !== true || typeof raw.acceptedAt !== 'string') {
+    throw new Error('failed to parse company command receipt: response is malformed');
+  }
+  const allowed = expectedType === 'notification.route.update'
+    ? new Set(['active', 'archived', 'restart_required', 'unverified', 'configured', 'ready', 'failed'])
+    : new Set(['active', 'archived', 'restart_required']);
+  if (typeof raw.resultingState !== 'string' || !allowed.has(raw.resultingState)) {
     throw new Error('failed to parse company command receipt: response is malformed');
   }
   return raw as CompanyCommandReceipt;

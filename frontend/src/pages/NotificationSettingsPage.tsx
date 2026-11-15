@@ -80,7 +80,7 @@ export function NotificationSettingsPage({api, companyId}: NotificationSettingsP
   const savedEnabled = currentRoute?.enabled ?? false;
   const deliveryCount = query.data.deliveries.length;
   const pendingIntentCount = query.data.pendingIntentCount;
-  const canSendTest = !configure.isPending && !test.isPending && !dispatch.isPending && savedEnabled;
+  const canSendTest = !configure.isPending && !test.isPending && !dispatch.isPending && currentRoute !== null;
   const canDispatch = !configure.isPending && !test.isPending && !dispatch.isPending && pendingIntentCount > 0;
 
   async function saveRoute(): Promise<void> {
@@ -175,19 +175,20 @@ export function NotificationSettingsPage({api, companyId}: NotificationSettingsP
           {secretConfigured ? <label className={styles.notificationField}><span>密钥操作</span><label className={styles.formHint}><input checked={clearQqSecret} onChange={event => { setClearQqSecret(event.target.checked); if (event.target.checked) setQqAppSecret(''); }} type="checkbox" /> 清除已保存 AppSecret</label></label> : null}
         </> : null}
 
-        <label className={styles.notificationField}><span>启用路由</span><label className={styles.formHint}><input checked={enabled} onChange={event => setEnabled(event.target.checked)} type="checkbox" /> 启用后可用于测试发送（按已保存配置执行）</label></label>
+        <label className={styles.notificationField}><span>启用路由</span><label className={styles.formHint}><input checked={enabled} onChange={event => setEnabled(event.target.checked)} type="checkbox" /> 启用后可参与待发送通知的自动/手动投递；测试发送可对已保存路由执行验证</label></label>
       </div>
 
       <div className={styles.notificationSummary}>
         <NotificationSummaryRow label="适配器" value={labelNotificationAdapter(adapter)} />
         <NotificationSummaryRow label="已保存状态" value={savedEnabled ? '已启用' : '未启用'} />
+        <NotificationSummaryRow label="路由状态" value={currentRoute ? labelDisplayValue(currentRoute.status) : '未配置'} />
         <NotificationSummaryRow label="目标" value={adapter === 'local' ? (destination.trim() || currentRoute?.destination || 'local://workbench') : (currentRoute ? '已保存（不回显）' : '未配置')} />
         <NotificationSummaryRow label="密钥" value={adapter === 'local' ? '不适用' : (secretConfigured ? '已配置' : '未配置')} />
       </div>
 
       <div className={styles.notificationActions}>
         <button className={styles.commandButton} disabled={configure.isPending || test.isPending || dispatch.isPending} onClick={() => { void saveRoute(); }} type="button">{configure.isPending ? '正在保存…' : '保存路由'}</button>
-        <button className={styles.textButton} disabled={!canSendTest} onClick={() => { void sendTest(); }} title={savedEnabled ? `按当前选中的 ${labelNotificationAdapter(adapter)} 路由发送测试通知` : '请先保存并启用当前适配器路由'} type="button">{test.isPending ? '正在发送…' : '发送测试通知'}</button>
+        <button className={styles.textButton} disabled={!canSendTest} onClick={() => { void sendTest(); }} title={currentRoute ? `按当前选中的 ${labelNotificationAdapter(adapter)} 路由发送测试通知` : '请先保存当前适配器路由'} type="button">{test.isPending ? '正在发送…' : '发送测试通知'}</button>
         <button className={styles.textButton} disabled={!canDispatch} onClick={() => { void dispatchPending(); }} title={pendingIntentCount > 0 ? '将待发送通知投递到当前已启用的路由' : '当前没有待发送通知意图'} type="button">{dispatch.isPending ? '正在处理…' : `处理待发送通知${pendingIntentCount > 0 ? ` (${pendingIntentCount})` : ''}`}</button>
         <button className={styles.textButton} onClick={() => { setMessageTone('status'); setMessage(adapter === 'qq_official' ? 'QQ 适配器按官方 v2 API 实现：获取 access_token（bots.qq.com）后向 api.sgroup.qq.com 发送消息。主动消息能力/额度受平台权限、目标关系与风控限制，需使用已授权的 AppID/AppSecret 与有效 OpenID。' : adapter === 'webhook' ? 'Webhook 适配器会向配置的 URL 发送 JSON POST；若配置密钥，将附带 HMAC-SHA256 签名头 X-Polis-Signature-256 与时间戳。' : '本地适配器仅记录通知，不发起外部请求。'); }} type="button">适配器说明</button>
       </div>
