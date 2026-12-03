@@ -16,7 +16,8 @@ const STATUS_LABELS: Readonly<Record<StatusKey, string>> = {
   stopped: '已停止',
 };
 
-export function employeeStatusLabel(status: StatusKey): string {
+export function employeeStatusLabel(status: StatusKey, session?: string | null): string {
+  if (session === 'reconcile_required') return '会话待恢复';
   return STATUS_LABELS[status] ?? status;
 }
 

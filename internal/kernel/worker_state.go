@@ -244,7 +244,7 @@ func (k *Kernel) TXConsumeToolCall(ctx context.Context, b Binding, key, name str
 		if _, e := tx.Exec(ctx, "UPDATE worker_sessions SET tool_calls_used=$3,recent_tools=array_append(recent_tools[GREATEST(1,cardinality(recent_tools)-10):],$4) WHERE company_id=$1 AND id=$2", b.scope.company, b.session, budget.Used, name); e != nil {
 			return Receipt{}, e
 		}
-		return Receipt{ID: b.session, Status: "tool_call"}, nil
+		return Receipt{ID: b.session, Status: "tool_call", Tool: name, Employee: b.employee}, nil
 	})
 	if e == nil && budget.Limit == 0 && budget.Used == 0 {
 		budget, e = k.WorkerToolCallBudget(ctx, b)

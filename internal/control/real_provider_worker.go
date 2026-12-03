@@ -185,7 +185,7 @@ func (a *RealProviderWorkerAdapter) dispatchRoster(ctx context.Context, companyI
 	a.mu.Lock()
 	retired := map[string]*providerWorker{}
 	for key, worker := range a.workers {
-		if worker.flowTask.FlowPhase == "review" || worker.flowTask.FlowPhase == "plan" {
+		if worker.flowTask.FlowPhase == "impact" || worker.flowTask.FlowPhase == "acceptance" || worker.flowTask.FlowPhase == "review" || worker.flowTask.FlowPhase == "plan" {
 			for _, member := range company.Roster {
 				if member.ID == worker.binding.EmployeeID() {
 					selected[member.ID] = true

@@ -55,7 +55,7 @@ export function EmployeesPage({api, companyId}: PageProps) {
             <div className={styles.rosterTop}>
               <EmployeeAvatar employee={employee} />
               <div className={styles.rosterName}><strong>{employee.displayName}</strong><span>{labelRole(employee.role)}</span></div>
-              <StatusBadge compact label={employeeStatusLabel(employee.status.primary)} tone={employee.status.tone} />
+              <StatusBadge compact label={employeeStatusLabel(employee.status.primary, employee.sessionState)} tone={employee.status.tone} />
             </div>
             <p className={styles.rosterActivity}>{employeeActivityLine(employee)}</p>
             <div className={styles.rosterFoot}>
@@ -72,7 +72,7 @@ export function EmployeesPage({api, companyId}: PageProps) {
             <h2>{selected.displayName}</h2>
             <span>{labelRole(selected.role)} · {employeeActivityLine(selected)}</span>
           </div>
-          <StatusBadge label={employeeStatusLabel(selected.status.primary)} tone={selected.status.tone} />
+          <StatusBadge label={employeeStatusLabel(selected.status.primary, selected.sessionState)} tone={selected.status.tone} />
         </header>
         <EmployeeInstructions key={selected.employeeId} api={api} companyId={companyId} employee={selected} overview={overview} />
         <Tabs active={tab} onChange={setTab} tabs={EMPLOYEE_TABS} />
@@ -93,7 +93,7 @@ function EmployeeInstructions({api, companyId, employee, overview}: PageProps & 
   const task = overview.tasks.find(item => item.taskId === employee.currentTask?.id);
   const outcome = employee.turnOutcome === 'COMPLETED' ? '模型已结束本轮' : employee.turnOutcome;
   return <section className={styles.subSection}><h3>会话记录</h3>
-    <p>{outcome || employeeStatusLabel(employee.status.primary)}{task && ` · 任务${TASK_STATE_LABEL[task.state]}`}</p>
+    <p>{outcome || employeeStatusLabel(employee.status.primary, employee.sessionState)}{task && ` · 任务${TASK_STATE_LABEL[task.state]}`}</p>
     {employee.recentTools?.length ? <p className={styles.toolHistory}>最近调用 · {employee.recentTools.join(' → ')}</p> : null}
     {active && <form onSubmit={async e=>{e.preventDefault(); if(!text.trim())return;try{await send.mutateAsync({missionId:overview.mission.missionId,employeeId:employee.employeeId,taskId:null,content:text.trim(),requestId:crypto.randomUUID()});setText('')}catch{/* shown below */}}}><label className={shared.formLabel}>给{employee.displayName}的指令<textarea className={shared.formField} maxLength={4096} value={text} onChange={e=>setText(e.target.value)} /></label><button type="submit" className={shared.commandButton} disabled={send.isPending || !text.trim()}>发送指令</button>{send.isError && <p role="alert">{send.error.message}</p>}</form>}
     {history.data?.filter(i=>i.employeeId===employee.employeeId && i.missionId===overview.mission.missionId).slice(0,5).map(i=><p key={i.instructionId} className={styles.toolHistory}>{i.content} · {i.state === 'pending' ? '已提交' : i.state === 'applied' ? '已执行' : '已拒绝'}</p>)}
@@ -359,7 +359,7 @@ function OrgBranch({node}: Readonly<{node: OrgNode}>) {
         <EmployeeAvatar employee={employee} />
         <div><strong>{employee.displayName}</strong><span>{labelRole(employee.role)}</span></div>
       </div>
-      <StatusBadge compact label={employeeStatusLabel(employee.status.primary)} tone={employee.status.tone} />
+      <StatusBadge compact label={employeeStatusLabel(employee.status.primary, employee.sessionState)} tone={employee.status.tone} />
       <p className={styles.orgPersonTask}>{employeeActivityLine(employee)}</p>
       <div className={styles.orgPersonFoot}>
         {employee.profile === null ? null : <span className={styles.modelChip}>{employee.profile}</span>}

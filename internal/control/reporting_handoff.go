@@ -7,6 +7,7 @@ import (
 	"polis/internal/kernel"
 	"polis/internal/maintenance"
 	"polis/internal/provider"
+	"strings"
 )
 
 func (a *RealProviderWorkerAdapter) dispatchReportingWork(ctx context.Context) error {
@@ -36,6 +37,9 @@ func (a *RealProviderWorkerAdapter) dispatchReportingWork(ctx context.Context) e
 				repair, e := a.kernel.GetMaintenanceCaseForMission(ctx, item.Company, item.Task.Mission)
 				if e == nil {
 					phase := item.Task.FlowPhase
+					if phase == "impact" || phase == "acceptance" {
+						phase = "review"
+					}
 					supervisor := phase == "plan" || phase == "review"
 					if !supervisor && repair.EmployeeID != member.ID {
 						err = core.Denied
@@ -65,6 +69,10 @@ func (a *RealProviderWorkerAdapter) dispatchReportingWork(ctx context.Context) e
 
 func (w *providerWorker) assignmentPrompt(prompt string) string {
 	phase := w.flowTask.FlowPhase
+	special := phase == "impact" || phase == "acceptance"
+	if special {
+		phase = "review"
+	}
 	note := w.flowTask.FlowNote
 	if phase == "plan" || phase == "review" {
 		prompt = "Act as the assigned direct supervisor. Read work_current and workspace_read. Use workspace_replace to write a JSON object with fields decision and instructions, then workspace_check and task_submit."
@@ -88,11 +96,18 @@ func (w *providerWorker) assignmentPrompt(prompt string) string {
 			prompt += "\nMaintenance request:\n" + c.Description
 		}
 		if c.IsEvolution && c.Category != "request" {
+			prompt += "\nThe offline verifier has no PostgreSQL DSN. Choose a behavior reproducible by a self-contained test without external services. Database-gated tests will skip."
 			prompt += "\nThe verification report must identify a named test that fails on the original source and passes on the candidate. A new Go test is run against both versions. A baseline compile error is insufficient."
 		}
 		if c.Category == "evolution" && phase != "review" {
 			prompt += "\nExplore the assigned area using the previous findings and the current source. Prioritize concrete failures that affect Polis operations. If the evidence supports no actionable repair, call evolution_no_change with the files examined, findings and promising follow-up, then stop."
 		}
+	}
+	if special {
+		prompt = strings.Replace(prompt, "assigned direct supervisor", "independent specialist", 1)
+		prompt += " Use team_list. Send your concrete findings or questions in Chinese to the other participating specialist with peer_send, read their response with peer_receive, and address it in your verdict. Limit waiting to two polls. Your decision is advisory to the manager."
+	} else if phase == "review" {
+		prompt += " Read the specialist decisions. If any says revise you must return the patch with the concrete requested corrections. Write your decision in Chinese."
 	}
 	if note != "" {
 		prompt += "\n" + note

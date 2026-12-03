@@ -65,7 +65,7 @@ VALUES($1,$2,$3,NULLIF($4,''),NULLIF($5,''),$6,'pending')`, s.company, id, input
 		}
 		if input.EmployeeID != "" {
 			_, err := tx.Exec(ctx, `UPDATE tasks t SET state='ready' WHERE t.company_id=$1 AND t.mission_id=$2 AND t.owner=$3
-AND ($4='' OR t.id=$4) AND t.flow_phase IN ('plan','review','revision','assigned') AND t.state='blocked'
+AND ($4='' OR t.id=$4) AND t.flow_phase IN ('impact','acceptance','plan','review','revision','assigned') AND t.state='blocked'
 AND NOT EXISTS(SELECT 1 FROM worker_sessions s WHERE s.company_id=t.company_id AND s.task_id=t.id AND s.state<>'stopped')`, s.company, input.MissionID, input.EmployeeID, input.TaskID)
 			if err != nil {
 				return Receipt{}, err

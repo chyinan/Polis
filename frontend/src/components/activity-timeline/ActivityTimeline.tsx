@@ -73,7 +73,17 @@ export function ActivityTimeline({events, employees, compact = false}: ActivityT
           {group.events.map(event => {
             const presentation = getActivityPresentation(event.kind);
             const employee = event.actor.kind === 'employee' ? employees?.get(event.actor.id) : undefined;
-            const detail = labelActivityText(event.detail);
+            const kind = event.metadata.runtimeKind;
+            const titles: Record<string, string> = {
+              'task.handoff.impact': '检查前端与接口影响', 'task.handoff.acceptance': '独立验收候选',
+              'mission.peer.sent': '发送同事消息', 'mission.peer.received': '收到同事消息',
+              'task.handoff.plan': '规划工作', 'task.handoff.review': '提交直属负责人审核', 'task.handoff.revise': '退回修改',
+              'task.handoff.approve': '直属负责人验收通过', 'task.delivery': '提交工作成果', 'maintenance.verify': '完成源码验证',
+              'maintenance.trial.promoted': '采纳新版本', 'maintenance.trial.start': '启动隔离试跑', 'maintenance.trial.failed': '试跑失败',
+              'worker.tool_call': '调用工具', 'worker.active':'开始工作', 'worker.stopped':'会话结束',
+              'mission.task.prepare':'分配任务', 'mission.succeeded':'使命完成', 'provider.runtime.lifecycle':'员工运行状态更新'
+            };
+            const detail = event.metadata.instructions || event.metadata.tool || (kind ? '' : labelActivityText(event.detail));
             const isExpanded = expandedId === event.id;
             return (
               <li className={styles.item} data-event-kind={event.kind} data-tone={presentation.tone} key={event.id}>
@@ -84,11 +94,11 @@ export function ActivityTimeline({events, employees, compact = false}: ActivityT
                 <div className={styles.body}>
                   <div className={styles.headline}>
                     <strong>{employee?.displayName ?? labelActivityText(event.actor.label)}</strong>
-                    <h3>{labelActivityText(event.summary)}</h3>
+                    <h3>{titles[kind] || labelActivityText(event.summary)}</h3>
                   </div>
                   {detail.trim() === '' || detail === labelActivityText(event.summary) ? null : <p className={styles.detail}>{detail}</p>}
                   <div className={styles.meta}>
-                    <StatusBadge compact label={presentation.label} tone={presentation.tone} />
+                    <StatusBadge compact label={titles[kind] ? '工作进展' : presentation.label} tone={presentation.tone} />
                     <span>{labelActivityText(event.subject.label)}</span>
                     <code>序列 {event.companySeq}</code>
                     {!compact ? <button aria-controls={`event-details-${event.id}`} aria-expanded={isExpanded} className={styles.detailButton} onClick={() => setExpandedId(current => current === event.id ? null : event.id)} type="button">

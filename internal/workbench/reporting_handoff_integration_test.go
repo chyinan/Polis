@@ -101,6 +101,18 @@ func exerciseSupervisorTools(prompt string) error {
 		decision = "revise"
 		directions = "Add the requested repair note and rerun verification."
 	}
+	if strings.Contains(prompt, "Act as the independent specialist.") {
+		peer := "emp-frontend"
+		if strings.Contains(prompt, "Assess user-visible behavior") {
+			peer = "emp-review"
+		}
+		if _, err := call("peer_send", map[string]any{"recipient": peer, "body": directions, "changes_requirements": false}); err != nil {
+			return err
+		}
+		if _, err := call("peer_receive", map[string]any{}); err != nil {
+			return err
+		}
+	}
 	content, _ := json.Marshal(map[string]string{"decision": decision, "instructions": directions})
 	_, err = call("workspace_replace", map[string]any{"expected_digest": workspace.Digest, "expected_revision": workspace.Revision, "content": string(content)})
 	if err != nil {

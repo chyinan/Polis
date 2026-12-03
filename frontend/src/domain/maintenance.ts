@@ -37,6 +37,8 @@ export type MaintenanceCase = Readonly<{
 }>;
 
 export type MaintenanceQueue = Readonly<{
+  groupRuntime?: string;
+  githubStatus?: string;
   configured: boolean;
   readiness: string;
   autoDispatch: AutoDispatchPolicy;
@@ -101,6 +103,8 @@ export function parseMaintenanceQueue(value: unknown, companyId: string): Mainte
     throw new Error('维修队列数据不完整，请刷新后重试');
   }
   return {
+    groupRuntime: typeof value.groupRuntime === 'string' ? value.groupRuntime : undefined,
+    githubStatus: typeof value.githubStatus === 'string' ? value.githubStatus : undefined,
     configured: value.configured, readiness: value.readiness, autoDispatch: parseAutoDispatch(value.autoDispatch),
     evolution: value.evolution === undefined ? undefined : parseEvolutionState(value.evolution),
     cases: value.cases.map(item => parseMaintenanceCase(item, companyId)),

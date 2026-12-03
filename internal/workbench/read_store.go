@@ -1149,6 +1149,10 @@ func taskView(row taskRow, revisions map[string]taskRevisionRow, workspaces map[
 
 func reportingTaskTitle(phase, fallback string) string {
 	switch phase {
+	case "impact":
+		return "检查前端与接口影响"
+	case "acceptance":
+		return "独立验收候选"
 	case "plan":
 		return "制定工作计划与验收标准"
 	case "review":
@@ -1264,7 +1268,20 @@ func eventView(companyID string, row eventRow, observedAt string) ActivityEvent 
 	if payloadID := stringFromPayload(payload, "id"); payloadID != "" {
 		metadata["subjectId"] = payloadID
 	}
-	return ActivityEvent{ID: fmt.Sprintf("%s:%d", companyID, row.Sequence), CompanySeq: stringValue(row.Sequence), OccurredAt: eventOccurredAt(payload), Kind: kind, Actor: ActivityActor{Kind: "system", ID: "runtime", Label: "Polis runtime"}, Subject: EntityRef{Kind: subjectKind, ID: subjectID, Label: row.Kind}, Summary: row.Kind, Detail: detail, Tone: tone, EvidenceRefs: []string{}, Metadata: metadata}
+	actor := ActivityActor{Kind: "system", ID: "runtime", Label: "Polis runtime"}
+	for _, key := range []string{"employee", "manager", "tool", "instructions", "status"} {
+		if v := stringFromPayload(payload, key); v != "" {
+			metadata[key] = v
+		}
+	}
+	person := metadata["manager"]
+	if person == "" {
+		person = metadata["employee"]
+	}
+	if person != "" {
+		actor = ActivityActor{Kind: "employee", ID: person, Label: person}
+	}
+	return ActivityEvent{ID: fmt.Sprintf("%s:%d", companyID, row.Sequence), CompanySeq: stringValue(row.Sequence), OccurredAt: eventOccurredAt(payload), Kind: kind, Actor: actor, Subject: EntityRef{Kind: subjectKind, ID: subjectID, Label: row.Kind}, Summary: row.Kind, Detail: detail, Tone: tone, EvidenceRefs: []string{}, Metadata: metadata}
 }
 
 func eventOccurredAt(payload map[string]any) string {

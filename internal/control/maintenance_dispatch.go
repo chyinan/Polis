@@ -17,6 +17,7 @@ func (s *Service) RunMaintenanceDispatcher(ctx context.Context) {
 	// independently and join both loops when the server stops.
 	var reporting sync.WaitGroup
 	if workers, ok := s.worker.(*RealProviderWorkerAdapter); ok {
+		reporting.Go(func() { s.runPublisher(ctx) })
 		reporting.Go(func() { runDispatchLoop(ctx, "employee handoffs", workers.dispatchReportingWork) })
 	}
 	runDispatchLoop(ctx, "maintenance", s.dispatchQueuedMaintenance)

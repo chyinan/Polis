@@ -37,6 +37,23 @@ function caseStatus(item: MaintenanceCase): StatusBadgeProps {
   }
 }
 
+export function EvolutionProgress({api, companyId}: PageProps) {
+  const queue = useQuery({queryKey: queueKey({api, companyId}), queryFn: () => api.listMaintenanceCases({companyId}), refetchInterval: 15_000});
+  const items = queue.data?.cases.slice(0, 3) ?? [];
+  return <Panel title="近期工作摘要" actions={<Link to={`/companies/${companyId}/mission`}>查看改进记录</Link>}>
+    {queue.isPending && <p>正在读取进展…</p>}
+    {queue.isError && <p>暂时无法读取进展</p>}
+    {items.map(item => <article key={item.id}>
+      <strong>{item.title} · {caseStatus(item).label}</strong>
+      {item.managerName && <span> · 负责人 {item.managerName}</span>}
+      {item.evidence.candidateCommit && <code> · {item.evidence.candidateCommit.slice(0,8)}</code>}
+      <p className={styles.description}>{item.inspectionSummary || item.description.split('\n')[0]}</p>
+      {item.trialReason && <p>{evolutionReasons[item.trialReason] ?? item.trialReason}</p>}
+    </article>)}
+    {queue.data?.evolution?.nextAttemptAt && <p>下次检查 · {formatEventTime(queue.data.evolution.nextAttemptAt)}</p>}
+  </Panel>;
+}
+
 export function ImprovementQueue({api, companyId}: PageProps) {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -81,6 +98,8 @@ export function ImprovementQueue({api, companyId}: PageProps) {
   const visible = showAll ? cases : cases.filter((item, index) => index < 5 || item.id === selectedId);
   return <div className={shared.viewStack}>
     {queue.isError && <ErrorState message={queue.error.message} title="改进记录更新失败" />}
+    {queue.data.groupRuntime && <span className={shared.formHint}>集团自动升级 · 正在运行 {queue.data.groupRuntime.slice(0,8)}</span>}
+    {queue.data.githubStatus && <span className={shared.formHint}>GitHub · {queue.data.githubStatus}</span>}
     {evolution && <EvolutionPanel api={api} companyId={companyId} queue={queue.data} state={evolution} select={select} />}
     {creating && <RequestForm api={api} companyId={companyId} onCreated={created} onCancel={() => setCreating(false)} />}
     <Panel title="改进记录" actions={!creating && <button className={shared.textButton} onClick={() => setCreating(true)} type="button"><Plus size={15} />新建需求</button>}>
@@ -167,7 +186,7 @@ function EvolutionPanel({api, companyId, queue, state, select}: PageProps & Read
   return <Panel>
     <Switch label="全自动自进化" checked={state.enabled} onChange={enabled => save.mutate(enabled)}
       disabled={save.isPending || (!queue.configured && !state.enabled)}
-      hint="团队持续调用模型，自主选题、修改 Go 后端、审核和隔离试跑。通过后用新版源码继续下一轮。集团工作台运行已安装版本。" />
+      hint="团队持续调用模型，自主选题、修改 Go 后端、审核和隔离试跑。通过后用新版源码继续下一轮。启用集团自动升级后，空闲时会切换集团后端。" />
     {!queue.configured && <p className={shared.formHint} role="status">{queue.readiness || '请先配置源码和验证环境。'}</p>}
     {save.isPending && <p className={shared.formHint} role="status">正在更新运行状态…</p>}
     {save.isError && <ErrorState title="更新自进化设置失败" message={save.error.message} />}

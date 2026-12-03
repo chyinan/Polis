@@ -552,6 +552,9 @@ export function validateOperatorInstructions(value: unknown): ValidationResult<R
 }
 
 export function validateOperatorInstructionReceipt(value: unknown): ValidationResult<OperatorInstructionReceipt> {
+  if (isRecord(value)) {
+    value = {...value, taskId: value.taskId ?? null, employeeId: value.employeeId ?? null, createdAt: value.createdAt ?? value.acceptedAt};
+  }
   if (!isRecord(value) || !isOperatorInstruction(value)) {
     return {success: false, issues: [{path: '', message: 'operator instruction receipt contains an unknown or malformed field'}]};
   }

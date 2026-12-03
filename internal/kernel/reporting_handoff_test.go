@@ -9,6 +9,8 @@ func TestManagerPlansReviewsAndReturnsWork(t *testing.T) {
 	k, scope, _, original := prepareR05B5ProductTask(t)
 	defer k.Close()
 	ctx := context.Background()
+	_, setupErr := k.pool.Exec(ctx, "UPDATE employees SET standby=true WHERE company_id=$1 AND role_name IN ('frontend','review')", scope.company)
+	must(t, setupErr)
 	_, err := k.pool.Exec(ctx, "UPDATE employees SET manager_id='emp-planning' WHERE company_id=$1 AND id=$2", scope.company, original.Owner)
 	must(t, err)
 	tx, err := k.pool.Begin(ctx)

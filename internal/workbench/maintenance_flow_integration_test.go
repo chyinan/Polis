@@ -66,7 +66,7 @@ func runRepairEmployee() error {
 			}
 			prompt := request.Params.Prompt[0].Text
 			var err error
-			if strings.Contains(prompt, "Act as the assigned direct supervisor.") {
+			if strings.Contains(prompt, "Act as the assigned direct supervisor.") || strings.Contains(prompt, "Act as the independent specialist.") {
 				err = exerciseSupervisorTools(prompt)
 			} else {
 				err = exerciseRepairTools(prompt)
@@ -225,7 +225,7 @@ func testMaintenanceWorkbench(t *testing.T, unattended bool) {
 	companies := server.URL + "/api/workbench/companies"
 	newCompany := func(id, name string, dedicated bool) string {
 		if dedicated && (unattended || os.Getenv("POLIS_TEST_MANAGER_FLOW") == "1") {
-			return fmt.Sprintf(`{"id":%q,"name":%q,"workspaceRoot":".","roster":[{"id":"emp-backend","displayName":"Backend","role":"backend","managerId":"emp-planning","modelProfile":"opencode:test/employee#default"},{"id":"emp-planning","displayName":"Planner","role":"planning","standby":true,"modelProfile":"opencode:test/employee#default"}],"selfEvolution":true,"requestId":%q}`, id, name, "company-"+id)
+			return fmt.Sprintf(`{"id":%q,"name":%q,"workspaceRoot":".","roster":[{"id":"emp-backend","displayName":"Backend","role":"backend","managerId":"emp-planning","modelProfile":"opencode:test/employee#default"},{"id":"emp-frontend","displayName":"Frontend","role":"frontend","managerId":"emp-planning","modelProfile":"opencode:test/employee#default"},{"id":"emp-review","displayName":"Reviewer","role":"review","modelProfile":"opencode:test/employee#default"},{"id":"emp-planning","displayName":"Planner","role":"planning","standby":true,"modelProfile":"opencode:test/employee#default"}],"selfEvolution":true,"requestId":%q}`, id, name, "company-"+id)
 		}
 		return fmt.Sprintf(`{"id":%q,"name":%q,"workspaceRoot":".","roster":[{"id":"emp-backend","displayName":"Backend","role":"backend","modelProfile":"opencode:test/employee#default"}],"selfEvolution":%t,"requestId":%q}`, id, name, dedicated, "company-"+id)
 	}

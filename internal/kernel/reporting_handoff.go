@@ -15,6 +15,19 @@ func readWorkerMission(ctx context.Context, tx pgx.Tx, s Scope, t Task, product 
 	if t.FlowPhase == "awaiting_plan" {
 		return "", nil, core.Denied
 	}
+	if product && specialist(t.FlowPhase) {
+		var ok bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tasks h JOIN tasks p ON p.company_id=h.company_id AND p.id=h.flow_parent AND p.generation=h.flow_generation AND p.state='candidate'
+ JOIN employees e ON e.company_id=h.company_id AND e.id=h.owner AND e.enabled AND NOT e.standby
+ WHERE h.company_id=$1 AND h.id=$2 AND h.owner<>p.owner AND e.role_name=CASE h.flow_phase WHEN 'impact' THEN 'frontend' ELSE 'review' END)`, s.company, t.ID).Scan(&ok)
+		if err != nil {
+			return "", nil, err
+		}
+		if !ok {
+			return "", nil, core.Denied
+		}
+		return readDispatchableMission(ctx, tx, s, t.Mission, true, "")
+	}
 	if product && (t.FlowPhase == "plan" || t.FlowPhase == "review") {
 		var allowed bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tasks h JOIN tasks p ON p.company_id=h.company_id AND p.id=h.flow_parent
@@ -103,7 +116,8 @@ WHERE t.kind='compat' AND NOT EXISTS (
  SELECT 1 FROM maintenance_cases c JOIN companies co ON co.id=c.company_id
  WHERE c.company_id=t.company_id AND c.mission_id=t.mission_id
  AND (NOT co.self_evolution OR co.state<>'active' OR (c.is_evolution AND NOT co.evolution_enabled))
-) AND ((t.state='ready' AND (NOT e.standby OR t.flow_phase IN ('plan','review')) AND t.flow_phase IN ('plan','review','assigned','revision'))
+) AND ((t.state='ready' AND (NOT e.standby OR t.flow_phase IN ('plan','review')) AND t.flow_phase IN ('plan','review','assigned','revision','impact','acceptance')
+ AND (t.flow_phase<>'review' OR NOT EXISTS(SELECT 1 FROM tasks z WHERE z.company_id=t.company_id AND z.flow_parent=t.flow_parent AND z.flow_generation=t.flow_generation AND z.flow_phase IN ('impact','acceptance') AND z.state<>'completed')))
  OR (t.state='candidate' AND t.flow_phase NOT IN ('plan','review') AND e.manager_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM tasks h WHERE h.company_id=t.company_id AND h.flow_parent=t.id AND h.flow_generation=t.generation AND h.flow_phase='review')))
  ORDER BY t.company_id,t.id`)
 	if err != nil {
@@ -219,13 +233,27 @@ func (k *Kernel) enqueueManagerReview(ctx context.Context, s Scope, t Task) erro
 			return Receipt{}, err
 		}
 		err = k.insertHandoff(ctx, tx, s, t, manager, "review", note, supervisorContract())
+		if err == nil {
+			var reviewID string
+			err = tx.QueryRow(ctx, "SELECT id FROM tasks WHERE company_id=$1 AND flow_parent=$2 AND flow_generation=$3 AND flow_phase='review'", s.company, t.ID, t.Generation).Scan(&reviewID)
+			if err == nil {
+				body := "已提交任务成果，交请审核。"
+				if commit != "" {
+					body = "源码验证通过，提交候选 " + commit + "。"
+				}
+				err = handoffMessage(ctx, tx, s, t.Mission, reviewID, t.Owner, manager, body)
+			}
+		}
+		if err == nil {
+			err = k.assignSpecialists(ctx, tx, s, t, manager, note)
+		}
 		return Receipt{ID: t.ID, Status: "in_review"}, err
 	})
 	return err
 }
 
 func (k *Kernel) handleManagerSubmission(ctx context.Context, tx pgx.Tx, s Scope, t Task, content []byte) error {
-	if t.FlowPhase != "plan" && t.FlowPhase != "review" {
+	if !specialist(t.FlowPhase) && t.FlowPhase != "plan" && t.FlowPhase != "review" {
 		return nil
 	}
 	var choice struct {
@@ -249,8 +277,20 @@ func (k *Kernel) handleManagerSubmission(ctx context.Context, tx pgx.Tx, s Scope
 	if err = tx.QueryRow(ctx, "SELECT COALESCE(manager_id,'') FROM employees WHERE company_id=$1 AND id=$2 FOR SHARE", s.company, parent.Owner).Scan(&manager); err != nil {
 		return err
 	}
+	if specialist(t.FlowPhase) {
+		if parent.Generation != generation || parent.State != "candidate" || manager == t.Owner || (choice.Decision != "approve" && choice.Decision != "revise") {
+			return core.Denied
+		}
+		if _, _, err := readWorkerMission(ctx, tx, s, t, true); err != nil {
+			return err
+		}
+		return k.submitSpecialist(ctx, tx, s, t, parent, manager, choice.Decision, choice.Instructions)
+	}
 	if manager != t.Owner || parent.Generation != generation {
 		return core.Conflict
+	}
+	if err = handoffMessage(ctx, tx, s, parent.Mission, parent.ID, t.Owner, parent.Owner, choice.Instructions); err != nil {
+		return err
 	}
 	decisionEvent := map[string]string{"id": t.ID, "source_task": parentID, "manager": t.Owner, "employee": parent.Owner, "instructions": choice.Instructions}
 	if t.FlowPhase == "plan" {
@@ -275,6 +315,13 @@ func (k *Kernel) handleManagerSubmission(ctx context.Context, tx pgx.Tx, s Scope
 		}
 		switch choice.Decision {
 		case "approve":
+			var blocked bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE company_id=$1 AND flow_parent=$2 AND flow_generation=$3 AND flow_phase IN ('impact','acceptance') AND (state<>'completed' OR plan->>'decision' IS DISTINCT FROM 'approve'))`, s.company, parent.ID, generation).Scan(&blocked); err != nil {
+				return err
+			}
+			if blocked {
+				return core.Denied
+			}
 			if err := requirePatchDelivery(ctx, tx, s, t, commit, patch); err != nil {
 				return err
 			}

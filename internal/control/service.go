@@ -17,6 +17,7 @@ import (
 )
 
 type Service struct {
+	publication  publicationState
 	runtime      *kernel.Kernel
 	worker       WorkerAdapter
 	modelCatalog provider.ModelCatalogProvider

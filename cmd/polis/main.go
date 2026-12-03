@@ -37,6 +37,9 @@ func run() error {
 		return fmt.Errorf("usage: polis migrate | serve | create COMPANY MISSION | start COMPANY MISSION | status COMPANY MISSION")
 	}
 	if os.Args[1] == "serve" {
+		return serveGroup()
+	}
+	if os.Args[1] == "serve-worker" {
 		return serveWorkbench()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -140,7 +143,7 @@ func serveWorkbench() error {
 			response.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		writeJSON(response, http.StatusOK, map[string]string{"service": "polis_backend", "status": "ready", "version": "0.8.0", "runtimeRevision": core.MaintenanceRevision})
+		writeJSON(response, http.StatusOK, map[string]string{"service": "polis_backend", "status": "ready", "version": "0.9.0", "runtimeRevision": core.MaintenanceRevision})
 	})
 	router.HandleFunc("/api/desktop/active-work", func(response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
@@ -205,7 +208,11 @@ func serveWorkbench() error {
 func shutdownWorkbench(server *http.Server) error {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
-	return server.Shutdown(shutdownCtx)
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		// Activity streams hold database connections until their request is cancelled.
+		return server.Close()
+	}
+	return nil
 }
 
 func writeJSON(response http.ResponseWriter, status int, value any) {

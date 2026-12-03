@@ -12,6 +12,8 @@ import (
 )
 
 type MaintenanceOverview struct {
+	GroupRuntime string                             `json:"groupRuntime,omitempty"`
+	GithubStatus string                             `json:"githubStatus,omitempty"`
 	Cases        []kernel.MaintenanceCase           `json:"cases"`
 	Configured   bool                               `json:"configured"`
 	Readiness    string                             `json:"readiness"`
@@ -65,6 +67,12 @@ func (s *Service) ListMaintenance(ctx context.Context, companyID string) (Mainte
 	if _, err = s.maintenanceEngine(); err != nil {
 		overview.Configured = false
 		overview.Readiness = err.Error()
+	}
+	if status := s.publication.latest.Load(); status != nil && status.company == companyID {
+		overview.GithubStatus = status.message
+	}
+	if os.Getenv("POLIS_GROUP_RUNTIME") == "1" {
+		overview.GroupRuntime = core.MaintenanceRevision
 	}
 	return overview, nil
 }

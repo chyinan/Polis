@@ -32,6 +32,8 @@ type Binding struct {
 	taskValidationBindingDigest string
 }
 type Receipt struct {
+	Tool      string `json:"tool,omitempty"`
+	Employee  string `json:"employee,omitempty"`
 	eventKind string // Optional event for a committed alternative outcome.
 	ID        string `json:"id"`
 	Status    string `json:"status"`
@@ -186,6 +188,14 @@ func fingerprint(v any) string {
 }
 
 func (k *Kernel) guard(ctx context.Context, tx pgx.Tx, s Scope, b *Binding) error {
+	var ready bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared(714209832)").Scan(&ready); err != nil {
+		return err
+	}
+	if !ready {
+		return core.Conflict
+	}
+
 	if !core.ValidID(s.company) {
 		return core.Malformed
 	}

@@ -312,6 +312,7 @@ export function useCollaboration(api: WorkbenchApi, companyId: string) {
   return useQuery({
     queryKey: ['workbench', api.mode, 'collaboration', companyId],
     queryFn: () => api.listCollaboration({companyId}),
+    refetchInterval: api.mode === "real" ? 5_000 : false,
     staleTime: 5_000,
   });
 }

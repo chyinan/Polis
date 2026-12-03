@@ -97,7 +97,7 @@ func (t EmployeeTools) callMissionTool(ctx context.Context, name, key string, ra
 			id := newID()
 			var peerTask, recipient, mission string
 			var matches int
-			e := tx.QueryRow(ctx, `SELECT peer.id,peer.owner,me.mission_id,count(*) OVER() FROM tasks me JOIN tasks peer ON peer.company_id=me.company_id AND peer.mission_id=me.mission_id AND peer.kind='compat' AND peer.owner<>me.owner JOIN employees emp ON emp.company_id=peer.company_id AND emp.id=peer.owner AND emp.enabled AND NOT emp.standby WHERE me.company_id=$1 AND me.id=$2 AND me.state='working' AND ($3='' OR peer.owner=$3) AND (NOT $4 OR peer.state IN ('ready','working')) ORDER BY peer.id LIMIT 1`, company, b.task, a.Recipient, a.ChangesRequirements).Scan(&peerTask, &recipient, &mission, &matches)
+			e := tx.QueryRow(ctx, `SELECT peer.id,peer.owner,me.mission_id,CASE WHEN $3<>'' THEN 1 ELSE count(*) OVER() END FROM tasks me JOIN tasks peer ON peer.company_id=me.company_id AND peer.mission_id=me.mission_id AND peer.kind='compat' AND peer.owner<>me.owner JOIN employees emp ON emp.company_id=peer.company_id AND emp.id=peer.owner AND emp.enabled AND NOT emp.standby WHERE me.company_id=$1 AND me.id=$2 AND me.state='working' AND ($3='' OR peer.owner=$3) AND (NOT $4 OR peer.state IN ('ready','working')) ORDER BY (peer.flow_parent=me.flow_parent AND peer.flow_generation=me.flow_generation) DESC NULLS LAST,(peer.state='working') DESC,(peer.state='ready') DESC,peer.id LIMIT 1`, company, b.task, a.Recipient, a.ChangesRequirements).Scan(&peerTask, &recipient, &mission, &matches)
 			if errors.Is(e, pgx.ErrNoRows) {
 				return Receipt{}, core.OutOfScope
 			}
@@ -119,7 +119,7 @@ func (t EmployeeTools) callMissionTool(ctx context.Context, name, key string, ra
 			if tag.RowsAffected() != 1 {
 				return Receipt{}, core.OutOfScope
 			}
-			return Receipt{ID: id, Status: "persisted"}, nil
+			return Receipt{ID: id, Employee: b.employee, Status: "persisted"}, nil
 		})
 		if err == nil && recipientInbox.task != "" {
 			k.peerWaiters.notify(recipientInbox)

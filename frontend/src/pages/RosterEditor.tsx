@@ -74,15 +74,27 @@ function EmployeeModelSelect({profile, groups, defaultLabel, onChange}: Readonly
 }>) {
   const saved = savedEmployeeModel(profile);
   const legacy = saved === null && profile !== '' && profile !== companyDefaultModel && profile !== 'deterministic/fake';
-  const isListed = saved !== null && groups.some(group => group.provider === saved.provider && group.options.some(option => option.model === saved.model));
-  return <label className={styles.formLabel}>模型配置
+  const selected = groups.find(group => group.provider === saved?.provider)?.options.find(option => option.model === saved?.model);
+  const efforts = selected?.efforts ?? [];
+  function setEffort(value: string) {
+    if (saved) onChange(`${saved.provider}:${saved.model}${value ? `#${value}` : ''}`);
+  }
+  return <div className={styles.employeeModelFields}><label className={styles.formLabel}>模型配置
     <select className={styles.formField} value={saved !== null || legacy ? profile : companyDefaultModel} onChange={event => onChange(event.target.value)}>
       <option value={companyDefaultModel}>{defaultLabel}</option>
       {legacy && <option value={profile}>旧配置 · {profile}（跟随公司默认）</option>}
-      {saved !== null && !isListed && <option value={profile}>已保存 · {saved.label}</option>}
+      {saved !== null && !selected && <option value={profile}>已保存 · {saved.label}</option>}
       {groups.filter(group => group.options.length > 0).map(group => <optgroup key={group.provider} label={group.label}>
         {group.options.map(option => <option key={option.model} value={saved?.provider === group.provider && saved.model === option.model ? profile : option.value}>{option.label}</option>)}
       </optgroup>)}
     </select>
-  </label>;
+  </label>
+  <label className={styles.formLabel}>推理强度
+    {!saved ? <select className={styles.formField} disabled><option>跟随公司</option></select>
+      : efforts.length ? <select className={styles.formField} value={saved.effort} onChange={e => setEffort(e.target.value)}>
+        {!efforts.includes(saved.effort) && <option value={saved.effort}>{saved.effort || '默认'}</option>}
+        {efforts.map(level => <option key={level} value={level}>{level}</option>)}
+      </select>
+      : <input className={styles.formField} value={saved.effort} placeholder="默认" onChange={e => setEffort(e.target.value.trim())} />}
+  </label></div>;
 }

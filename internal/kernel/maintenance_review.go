@@ -112,11 +112,11 @@ func supervisorMaintenanceCase(ctx context.Context, tx pgx.Tx, b Binding, caseID
 	var phase string
 	err := tx.QueryRow(ctx, `SELECT h.flow_phase FROM tasks h
 JOIN tasks p ON p.company_id=h.company_id AND p.id=h.flow_parent AND p.generation=h.flow_generation AND p.mission_id=h.mission_id
-JOIN employees e ON e.company_id=p.company_id AND e.id=p.owner AND e.manager_id=h.owner
+JOIN employees e ON e.company_id=p.company_id AND e.id=p.owner AND (e.manager_id=h.owner OR (h.flow_phase IN ('impact','acceptance') AND h.owner<>p.owner AND EXISTS(SELECT 1 FROM employees x WHERE x.company_id=h.company_id AND x.id=h.owner AND x.enabled AND NOT x.standby AND x.role_name=CASE h.flow_phase WHEN 'impact' THEN 'frontend' ELSE 'review' END)))
 JOIN maintenance_cases c ON c.company_id=p.company_id AND c.mission_id=p.mission_id AND c.employee_id=p.owner
 WHERE h.company_id=$1 AND h.id=$2 AND h.owner=$3 AND c.id=$4 AND h.state='working' AND
  ((h.flow_phase='plan' AND p.flow_phase='awaiting_plan' AND c.status IN ('queued','verification_failed')) OR
-  (h.flow_phase='review' AND p.state='candidate' AND c.status='candidate' AND c.passed))`,
+  (h.flow_phase IN ('review','impact','acceptance') AND p.state='candidate' AND c.status='candidate' AND c.passed))`,
 		b.scope.company, b.task, b.employee, caseID).Scan(&phase)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MaintenanceCase{}, "", core.Denied
@@ -125,6 +125,9 @@ WHERE h.company_id=$1 AND h.id=$2 AND h.owner=$3 AND c.id=$4 AND h.state='workin
 		return MaintenanceCase{}, "", err
 	}
 	c, err := scanMaintenanceCase(tx.QueryRow(ctx, maintenanceSelect+" WHERE c.company_id=$1 AND c.id=$2 AND m.state='active'", b.scope.company, caseID))
+	if specialist(phase) {
+		phase = "review"
+	}
 	return c, phase, err
 }
 
