@@ -367,6 +367,8 @@ func (s *openCodeSession) Stop(ctx context.Context) (runner.StopProof, error) {
 	})
 	proof, err := s.process.Stop()
 	if err == nil {
+		_ = s.process.Out.Close()
+		_ = s.process.Err.Close()
 		_ = os.Remove(filepath.Join(s.dir, "opencode.json"))
 		_ = os.Remove(s.dir)
 	}
