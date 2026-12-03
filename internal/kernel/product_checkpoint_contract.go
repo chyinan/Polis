@@ -71,6 +71,10 @@ func parseProductCheckpointRequest(raw []byte) (Checkpoint, PeerToolRejection, c
 			return Checkpoint{}, rejection, code
 		}
 	}
+	if bytes.Equal(bytes.TrimSpace(fields["failed_checks"]), []byte("null")) {
+		rejection, code := productCheckpointRejection("invalid_field_type", "failed_checks must be an array of strings when provided.", "failed_checks", "array of strings", "null")
+		return Checkpoint{}, rejection, code
+	}
 	if rejection, code := validateProductEvidenceRefShape(fields["evidence_refs"]); code != "" {
 		return Checkpoint{}, rejection, code
 	}
