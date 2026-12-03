@@ -30,6 +30,8 @@ type recoveryAction struct {
 type CompactionRecovery struct {
 	home, cwd, nativeHome, task, command string
 	registered                           map[string]bool
+	threadTools                          map[string]map[string]bool
+	thread                               string
 	modernEvents                         bool
 	synchronous                          bool
 	pending                              bool
@@ -47,11 +49,8 @@ func NewCompactionRecovery(home, task string) (*CompactionRecovery, error) {
 		return nil, err
 	}
 	r := &CompactionRecovery{home: abs, task: task, cwd: "/work", nativeHome: "/home/codex", command: `cat ../home/codex/polis-continuation.txt`, completed: make(map[string]bool)}
-	r.registered = make(map[string]bool)
-	for _, definition := range ProductEmployeeTools() {
-		name := definition.(map[string]any)["name"].(string)
-		r.registered[strings.TrimPrefix(name, "polis_")] = true
-	}
+	r.registered = recoveryToolNames(ProductEmployeeTools())
+	r.threadTools = make(map[string]map[string]bool)
 	if runtime.GOOS == "windows" {
 		r.nativeHome = abs
 		r.cwd = filepath.Join(filepath.Dir(abs), "work")
@@ -125,8 +124,27 @@ func (r *CompactionRecovery) writeSnapshot(tool string, at time.Time, status str
 	return os.Rename(tmp.Name(), filepath.Join(r.home, resumeFile))
 }
 
+func recoveryToolNames(tools []any) map[string]bool {
+	names := make(map[string]bool)
+	for _, definition := range tools {
+		fields, _ := definition.(map[string]any)
+		fullName, _ := fields["name"].(string)
+		name, ok := strings.CutPrefix(fullName, "polis_")
+		if ok && name != "" && strings.IndexFunc(name, func(ch rune) bool {
+			return !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '_')
+		}) == -1 {
+			names[name] = true
+		}
+	}
+	return names
+}
+
 func (r *CompactionRecovery) safeToolName(name string) string {
-	if r.registered[name] {
+	names := r.threadTools[r.thread]
+	if r.thread == "" {
+		names = r.registered
+	}
+	if names[name] {
 		return name
 	}
 	return "unregistered_tool"

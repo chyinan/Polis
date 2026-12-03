@@ -455,6 +455,10 @@ func (c *Client) StartThreadWithTools(ctx context.Context, effort string, tools 
 	if r.Thread.ID == "" || r.Model != c.model || r.Effort != effort || r.Approval != "never" || r.Sandbox.Type != "readOnly" {
 		return "", errors.New("native profile or permission mismatch")
 	}
+	if c.recovery != nil {
+		c.recovery.threadTools[r.Thread.ID] = recoveryToolNames(tools)
+		c.recovery.thread = r.Thread.ID
+	}
 	return r.Thread.ID, nil
 }
 func (c *Client) legacyTurn(ctx context.Context, thread, effort, prompt string, handler func(string, string, json.RawMessage) (json.RawMessage, bool)) (TurnResult, error) {

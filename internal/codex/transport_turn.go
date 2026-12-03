@@ -48,6 +48,7 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 	timeouts := policy.TurnTimeouts()
 	turnStart := time.Now()
 	if c.recovery != nil {
+		c.recovery.thread = thread
 		c.recovery.turnStarted = turnStart.UTC()
 	}
 	outerDeadline := options.OuterDeadline
