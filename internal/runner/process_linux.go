@@ -64,8 +64,16 @@ func StartWithLaunchSpec(id string, spec ProcessLaunchSpec) (*Process, error) {
 	}
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
 	if spec.WorkingDirectory != "" {
-		if _, err := os.Stat(spec.WorkingDirectory); err != nil {
+		info, err := os.Stat(spec.WorkingDirectory)
+		if err != nil {
 			return nil, NewLaunchFailure(LaunchPhaseWorkingDirectory, LaunchReasonCWDMissing, err, false, 0)
+		}
+		if !info.IsDir() {
+			return nil, &LaunchFailure{
+				Phase:       LaunchPhaseWorkingDirectory,
+				ReasonCode:  LaunchReasonInvalidArgument,
+				SafeMessage: "working directory must be a directory",
+			}
 		}
 		cmd.Dir = spec.WorkingDirectory
 	}
