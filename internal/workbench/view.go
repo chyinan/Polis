@@ -493,6 +493,9 @@ func checkpointPrecedes(left, right checkpointRow) bool {
 	if checkpointKindRank(left.Kind) != checkpointKindRank(right.Kind) {
 		return checkpointKindRank(left.Kind) < checkpointKindRank(right.Kind)
 	}
+	if left.Kind == "qualified" && (left.ArtifactID == "") != (right.ArtifactID == "") {
+		return right.ArtifactID != ""
+	}
 	return left.ID < right.ID
 }
 
