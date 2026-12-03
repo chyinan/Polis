@@ -70,8 +70,12 @@ func (r *CodexRuntime) Readiness(ctx context.Context) error {
 	if r.config.Binary == "" || r.config.AuthFile == "" || r.config.Root == "" || r.config.EvidenceRoot == "" || r.config.Model == "" || r.config.Effort == "" {
 		return errors.New("real provider runtime configuration is incomplete")
 	}
-	if _, err := os.Stat(r.config.Binary); err != nil {
+	binaryInfo, err := os.Stat(r.config.Binary)
+	if err != nil {
 		return fmt.Errorf("real provider binary unavailable: %w", err)
+	}
+	if !binaryInfo.Mode().IsRegular() {
+		return errors.New("real provider binary unavailable: expected a regular file")
 	}
 	if _, err := os.Stat(r.config.AuthFile); err != nil {
 		return fmt.Errorf("real provider auth source unavailable: %w", err)
