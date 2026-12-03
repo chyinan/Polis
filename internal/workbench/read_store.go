@@ -1131,6 +1131,9 @@ func taskView(row taskRow, revisions map[string]taskRevisionRow, workspaces map[
 	acceptance := reviews[row.ID]
 	if acceptance == "" {
 		acceptance = "not_started"
+		if row.State == "candidate" {
+			acceptance = "candidate"
+		}
 		for _, artifact := range artifacts {
 			if artifact.TaskID != row.ID {
 				continue
