@@ -277,7 +277,10 @@ func NewLaunchFailure(phase, reason string, cause error, processCreated bool, pi
 
 func ClassifyProcessCreateFailure(err error, workingDirectory string) *LaunchFailure {
 	if workingDirectory != "" && errors.Is(err, os.ErrNotExist) {
-		return NewLaunchFailure(LaunchPhaseWorkingDirectory, LaunchReasonCWDMissing, err, false, 0)
+		// The directory can disappear after the preflight check.
+		if _, statErr := os.Stat(workingDirectory); errors.Is(statErr, os.ErrNotExist) {
+			return NewLaunchFailure(LaunchPhaseWorkingDirectory, LaunchReasonCWDMissing, err, false, 0)
+		}
 	}
 	code := osErrorCode(err)
 	switch {
