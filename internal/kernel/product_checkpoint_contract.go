@@ -121,7 +121,7 @@ func parseProductCheckpointRequest(raw []byte) (Checkpoint, PeerToolRejection, c
 		rejection, code := productCheckpointRejection("missing_required_field", "progress checkpoints require a non-empty next_action.", "next_action", "non-empty string for progress", "missing_or_empty")
 		return Checkpoint{}, rejection, code
 	}
-	if len(request.NextAction) > 512 {
+	if utf8.RuneCountInString(request.NextAction) > 512 {
 		rejection, code := productCheckpointRejection("invalid_field_value", "next_action accepts at most 512 characters.", "next_action", "string, max 512 characters", "too_long")
 		return Checkpoint{}, rejection, code
 	}
