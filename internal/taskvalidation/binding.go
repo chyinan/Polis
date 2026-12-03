@@ -81,12 +81,17 @@ func Bind(taskID, missionID string, contract *AcceptanceContract) (*Binding, err
 	if !identityPattern.MatchString(taskID) || !identityPattern.MatchString(missionID) || ValidateContract(contract) != nil {
 		return nil, ErrInvalidContract
 	}
-	bound := AcceptanceContract{Revision: contract.Revision, RequiredText: make([]string, len(contract.RequiredText))}
-	for i, criterion := range contract.RequiredText {
+	bound := AcceptanceContract{Revision: contract.Revision, RequiredText: make([]string, 0, len(contract.RequiredText))}
+	seen := make(map[string]struct{}, len(contract.RequiredText))
+	for _, criterion := range contract.RequiredText {
 		criterion = strings.TrimSpace(criterion)
 		criterion = strings.ReplaceAll(criterion, "{{mission_id}}", missionID)
 		criterion = strings.ReplaceAll(criterion, "{{task_id}}", taskID)
-		bound.RequiredText[i] = criterion
+		if _, exists := seen[criterion]; exists {
+			continue
+		}
+		seen[criterion] = struct{}{}
+		bound.RequiredText = append(bound.RequiredText, criterion)
 	}
 	binding := &Binding{
 		TaskID:             taskID,
