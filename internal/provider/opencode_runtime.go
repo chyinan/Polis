@@ -324,7 +324,12 @@ func (s *openCodeSession) StartThread(ctx context.Context, o ThreadStartOptions)
 func (s *openCodeSession) Turn(ctx context.Context, thread, prompt string, opts codex.TurnOptions, h ToolHandler) (TurnResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.profile.TransportPolicy.TotalTurnDeadline)
 	defer cancel()
-	res := TurnResult{NativeSessionID: thread, StartedAt: time.Now().UTC(), ProviderEgress: 1, State: "failed"}
+	res := TurnResult{NativeSessionID: thread, StartedAt: time.Now().UTC(), State: "failed"}
+	if err := ctx.Err(); err != nil {
+		res.FinishedAt = time.Now().UTC()
+		return res, err
+	}
+	res.ProviderEgress = 1
 	s.bridge.setHandler(h)
 	var reply struct {
 		StopReason string
