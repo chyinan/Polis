@@ -1184,9 +1184,16 @@ func employeeViews(rows []employeeRow, tasks []taskRow, obligations []Obligation
 			toolLimit += row.ToolLimit
 		}
 		var currentTask *EntityRef
+		hasBoundTask := row.SessionID != "" && row.SessionState != "stopped" && row.SessionTask != ""
 		for _, task := range tasks {
-			if task.Owner == row.ID && task.State != "completed" && task.State != "cancelled" {
+			if task.Owner != row.ID || task.State == "completed" || task.State == "cancelled" {
+				continue
+			}
+			isBoundTask := hasBoundTask && task.ID == row.SessionTask
+			if currentTask == nil || isBoundTask {
 				currentTask = &EntityRef{Kind: "task", ID: task.ID, Label: reportingTaskTitle(task.FlowPhase, task.ID)}
+			}
+			if !hasBoundTask || isBoundTask {
 				break
 			}
 		}
