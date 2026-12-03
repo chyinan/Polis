@@ -77,8 +77,12 @@ func (r *CodexRuntime) Readiness(ctx context.Context) error {
 	if !binaryInfo.Mode().IsRegular() {
 		return errors.New("real provider binary unavailable: expected a regular file")
 	}
-	if _, err := os.Stat(r.config.AuthFile); err != nil {
+	authInfo, err := os.Stat(r.config.AuthFile)
+	if err != nil {
 		return fmt.Errorf("real provider auth source unavailable: %w", err)
+	}
+	if !authInfo.Mode().IsRegular() {
+		return errors.New("real provider auth source unavailable: expected a regular file")
 	}
 	if err := r.config.TransportPolicy.Validate(); err != nil {
 		return err
