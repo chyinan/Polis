@@ -84,6 +84,14 @@ func (r *CodexRuntime) Readiness(ctx context.Context) error {
 	if !authInfo.Mode().IsRegular() {
 		return errors.New("real provider auth source unavailable: expected a regular file")
 	}
+	rootInfo, err := os.Stat(r.config.Root)
+	if err == nil {
+		if !rootInfo.IsDir() {
+			return errors.New("real provider runtime root unavailable: expected a directory")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("real provider runtime root unavailable: %w", err)
+	}
 	if err := r.config.TransportPolicy.Validate(); err != nil {
 		return err
 	}
