@@ -125,6 +125,8 @@ func (b *openCodeTools) call(req mcpRequest) (any, error) {
 	}
 	if len(args.Arguments) == 0 {
 		args.Arguments = json.RawMessage(`{}`)
+	} else if args.Arguments[0] != '{' {
+		return nil, errors.New("tool arguments must be a JSON object")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
