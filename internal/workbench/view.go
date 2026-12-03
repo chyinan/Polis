@@ -490,6 +490,9 @@ func checkpointPrecedes(left, right checkpointRow) bool {
 	if leftStopped != rightStopped {
 		return leftStopped
 	}
+	if left.SessionGeneration != right.SessionGeneration {
+		return left.SessionGeneration < right.SessionGeneration
+	}
 	if left.SessionEpoch != right.SessionEpoch {
 		return left.SessionEpoch < right.SessionEpoch
 	}

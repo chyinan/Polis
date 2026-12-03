@@ -647,6 +647,7 @@ type checkpointRow struct {
 	SessionID         string
 	SessionState      string
 	SessionEpoch      int64
+	SessionGeneration int64
 	Digest            string
 	Data              []byte
 	ArtifactID        string
@@ -950,7 +951,7 @@ func readCheckpoints(ctx context.Context, tx pgx.Tx, companyID, missionID string
 		return []checkpointRow{}, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT c.id,s.task_id,s.employee_id,c.session_id,s.state,s.epoch,c.digest,c.data::text,
-COALESCE(product_aq.artifact_id,legacy_aq.artifact_id,'')
+COALESCE(product_aq.artifact_id,legacy_aq.artifact_id,''),s.generation
 FROM worker_checkpoints c
 JOIN worker_sessions s ON s.company_id=c.company_id AND s.id=c.session_id
 JOIN tasks t ON t.company_id=s.company_id AND t.id=s.task_id
@@ -965,7 +966,7 @@ ORDER BY s.task_id,s.epoch DESC,c.id DESC`, companyID, missionID)
 	rowsByTask := make(map[string][]checkpointRow)
 	for rows.Next() {
 		var item checkpointRow
-		if err := rows.Scan(&item.ID, &item.TaskID, &item.EmployeeID, &item.SessionID, &item.SessionState, &item.SessionEpoch, &item.Digest, &item.Data, &item.ArtifactID); err != nil {
+		if err := rows.Scan(&item.ID, &item.TaskID, &item.EmployeeID, &item.SessionID, &item.SessionState, &item.SessionEpoch, &item.Digest, &item.Data, &item.ArtifactID, &item.SessionGeneration); err != nil {
 			return nil, err
 		}
 		var payload checkpointPayload
