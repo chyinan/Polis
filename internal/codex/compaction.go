@@ -162,6 +162,7 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 			Outcome string          `json:"outcome"`
 			Result  json.RawMessage `json:"resultJson"`
 			Code    string          `json:"code"`
+			Error   json.RawMessage `json:"errorJson,omitempty"`
 		}
 		if json.Unmarshal(data, &m) == nil {
 			receipt.ID = m.ID
