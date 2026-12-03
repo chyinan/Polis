@@ -16,7 +16,8 @@ import (
 // An employee must be assigned to the mission. Their supervisor can be on
 // standby: the reporting workflow wakes that supervisor for planning/review.
 func (s *Service) repairEmployee(ctx context.Context, company kernel.CompanyDetails, engine maintenance.Engine, pinned string, managed bool) (string, error) {
-	members := missionMembers(company.Roster, managed, pinned)
+	// Consider every eligible candidate before binding a single employee.
+	members := missionMembers(company.Roster, true, pinned)
 	if len(members) == 0 {
 		return "", core.ConflictError{Reason: "请在员工编制中启用参与使命的员工。", CurrentState: "employee_unavailable"}
 	}
