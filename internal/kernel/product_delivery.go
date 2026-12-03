@@ -353,8 +353,11 @@ WHERE s.company_id=$1 AND s.id=$2 AND s.state='active'`, b.scope.company, b.sess
 			hadFailed = true
 			continue
 		}
-		if result.TaskID != task.ID || result.MissionID != missionID || result.ConfigurationDigest != bindingDigest || result.WorkspaceDigest != digest || result.WorkspaceRevision != workspaceRevision || result.SessionID != b.session || result.Epoch != epoch {
+		if result.TaskID != task.ID || result.MissionID != missionID || result.ConfigurationDigest != bindingDigest || result.WorkspaceDigest != digest || result.WorkspaceRevision < 1 || result.WorkspaceRevision > workspaceRevision || result.SessionID != b.session || result.Epoch != epoch {
 			return out, productDeliveryDenied("validation_receipt_invalid", "the validation receipt does not belong to the current Task, binding, session or workspace revision.", "validation_receipt", "current Task/session/binding/workspace PASS receipt", "binding_mismatch")
+		}
+		if result.WorkspaceRevision < workspaceRevision {
+			continue
 		}
 		out.CheckID = checkID
 		out.BindingDigest = bindingDigest
