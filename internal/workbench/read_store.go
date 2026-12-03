@@ -653,6 +653,7 @@ type checkpointRow struct {
 	ArtifactID        string
 	Kind              string
 	WorkspaceRevision int64
+	Superseded        bool
 }
 
 type checkpointPayload struct {
@@ -974,6 +975,7 @@ ORDER BY s.task_id,s.epoch DESC,c.id DESC`, companyID, missionID)
 			return nil, fmt.Errorf("checkpoint %s has invalid data: %w", item.ID, err)
 		}
 		item.Kind = payload.Kind
+		item.Superseded = payload.supersededQualification()
 		item.WorkspaceRevision = payload.WorkspaceRevision
 		rowsByTask[item.TaskID] = append(rowsByTask[item.TaskID], item)
 	}
@@ -994,6 +996,10 @@ ORDER BY s.task_id,s.epoch DESC,c.id DESC`, companyID, missionID)
 	return selected, nil
 }
 
+func (payload checkpointPayload) supersededQualification() bool {
+	return payload.Kind == "qualified" && payload.FinalizationState == "superseded_for_finalization"
+}
+
 func checkpointView(row checkpointRow) (CheckpointSummary, error) {
 	var payload checkpointPayload
 	if err := json.Unmarshal(row.Data, &payload); err != nil {
@@ -1004,7 +1010,9 @@ func checkpointView(row checkpointRow) (CheckpointSummary, error) {
 		kind = "unknown"
 	}
 	qualificationState := "unverified"
-	if kind == "qualified" && (payload.ValidationStatus == "" || payload.ValidationStatus == "PASS") {
+	if payload.supersededQualification() {
+		qualificationState = "superseded"
+	} else if kind == "qualified" && (payload.ValidationStatus == "" || payload.ValidationStatus == "PASS") {
 		qualificationState = "qualified"
 	} else if kind == "progress" {
 		qualificationState = "progress"

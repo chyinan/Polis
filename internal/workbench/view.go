@@ -499,6 +499,9 @@ func checkpointPrecedes(left, right checkpointRow) bool {
 	if left.WorkspaceRevision != right.WorkspaceRevision {
 		return left.WorkspaceRevision < right.WorkspaceRevision
 	}
+	if left.Superseded != right.Superseded {
+		return left.Superseded
+	}
 	if checkpointKindRank(left.Kind) != checkpointKindRank(right.Kind) {
 		return checkpointKindRank(left.Kind) < checkpointKindRank(right.Kind)
 	}
