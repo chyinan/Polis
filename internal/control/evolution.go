@@ -46,7 +46,7 @@ func (s *Service) repairEmployee(ctx context.Context, company kernel.CompanyDeta
 			reason = core.ConflictError{Reason: "请检查员工 " + member.DisplayName + " 的模型和本机 CLI 登录状态。", CurrentState: "worker_unavailable"}
 			continue
 		}
-		if managed {
+		if hasManager {
 			supervisor, err := provider.EmployeeRuntime(base, manager.ModelProfile, workers.localCodex)
 			if err == nil {
 				err = validateWorkerRuntime(ctx, supervisor)
