@@ -63,6 +63,9 @@ func StartWithLaunchSpec(id string, spec ProcessLaunchSpec) (*Process, error) {
 	if id == "" {
 		return nil, &LaunchFailure{Phase: LaunchPhaseValidate, ReasonCode: LaunchReasonInvalidArgument, SafeMessage: "process identity is required"}
 	}
+	if err := validateLaunchArgv(spec.Argv); err != nil {
+		return nil, err
+	}
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
 	if spec.WorkingDirectory != "" {
 		if _, err := os.Stat(spec.WorkingDirectory); err != nil {

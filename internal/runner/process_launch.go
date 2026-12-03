@@ -131,9 +131,16 @@ type ProcessLaunchEvidence struct {
 	PreLaunchLifecycle   []string               `json:"pre_launch_lifecycle"`
 }
 
-func NewProcessLaunchSpec(argv, environment []string, workingDirectory string, directories ProcessLaunchDirectories) (ProcessLaunchSpec, error) {
+func validateLaunchArgv(argv []string) error {
 	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
-		return ProcessLaunchSpec{}, &LaunchFailure{Phase: LaunchPhaseValidate, ReasonCode: LaunchReasonInvalidArgument, SafeMessage: "executable argument is required"}
+		return &LaunchFailure{Phase: LaunchPhaseValidate, ReasonCode: LaunchReasonInvalidArgument, SafeMessage: "executable argument is required"}
+	}
+	return nil
+}
+
+func NewProcessLaunchSpec(argv, environment []string, workingDirectory string, directories ProcessLaunchDirectories) (ProcessLaunchSpec, error) {
+	if err := validateLaunchArgv(argv); err != nil {
+		return ProcessLaunchSpec{}, err
 	}
 	flags := []string{"windows_hide_window"}
 	groupPolicy := "windows_process_handle"
