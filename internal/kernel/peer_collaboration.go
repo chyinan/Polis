@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"polis/internal/core"
 	"polis/internal/fixture"
+	"regexp"
 	"strings"
 )
 
@@ -328,8 +329,18 @@ func (k *Kernel) PeerHandoverBoundarySnapshot(ctx context.Context, b Binding, ha
 	return out, nil
 }
 
+var peerHandoverStageName = regexp.MustCompile(`^\.stage-[0-9a-f]{32}$`)
+
 func peerHandoverCAS(root, company string) ([]PeerHandoverCASBlob, error) {
-	entries, err := os.ReadDir(filepath.Join(root, company))
+	companyDir := filepath.Join(root, company)
+	info, err := os.Lstat(companyDir)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, core.Denied
+	}
+	entries, err := os.ReadDir(companyDir)
 	if err != nil {
 		return nil, err
 	}
@@ -337,6 +348,9 @@ func peerHandoverCAS(root, company string) ([]PeerHandoverCASBlob, error) {
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
 			return nil, core.Integrity
+		}
+		if peerHandoverStageName.MatchString(entry.Name()) && core.ValidID(company) {
+			continue
 		}
 		content, err := readBlob(root, company, entry.Name())
 		if err != nil {
