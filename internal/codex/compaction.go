@@ -175,19 +175,25 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 	}
 	if r.pending && state == "returned" && (tool == "work_current" || !r.synchronous) {
 		var snapshot json.RawMessage
+		snapshotAvailable := false
 		if opts.CompactionState != nil {
 			var err error
 			snapshot, err = opts.CompactionState(ctx)
-			if err != nil {
+			if err != nil || (len(snapshot) > 0 && !json.Valid(snapshot)) {
 				snapshot = json.RawMessage(`{"status":"snapshot unavailable; retry work_current"}`)
 			} else {
-				r.pending = false
+				snapshotAvailable = true
 			}
 		}
-		recovery, _ := json.Marshal(map[string]any{"turn_started_at": r.turnStarted, "as_of": at, "last_tool_before_this_read": r.last, "polis_records": snapshot})
-		fields["compaction_recovery"] = recovery
-		if updated, err := json.Marshal(fields); err == nil {
-			result = updated
+		recovery, err := json.Marshal(map[string]any{"turn_started_at": r.turnStarted, "as_of": at, "last_tool_before_this_read": r.last, "polis_records": snapshot})
+		if err == nil {
+			fields["compaction_recovery"] = recovery
+			if updated, err := json.Marshal(fields); err == nil {
+				result = updated
+				if snapshotAvailable {
+					r.pending = false
+				}
+			}
 		}
 	}
 	if runes := []rune(preview); len(runes) > 1500 {
