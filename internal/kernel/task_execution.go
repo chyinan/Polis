@@ -19,8 +19,7 @@ func (t Task) IsProductProviderExecutable() bool {
 func (t Task) HasValidProductValidationBinding() bool {
 	binding := t.ValidationBinding
 	return t.IsProductProviderExecutable() && binding != nil && binding.TaskID == t.ID && binding.MissionID == t.Mission &&
-		taskvalidation.ValidateContract(&binding.Contract) == nil && binding.ConfigurationDigest != "" &&
-		taskvalidation.ConfigurationDigest(*binding) == binding.ConfigurationDigest
+		taskvalidation.ValidBindingIntegrity(binding)
 }
 
 // IsValidProductWorkspaceCAS checks the initial workspace identity captured by
