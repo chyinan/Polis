@@ -224,9 +224,6 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 		}
 		if m.Method == "item/tool/call" {
 			calls++
-			if options.ToolCallLimit > 0 && calls > options.ToolCallLimit {
-				return result, fmt.Errorf("business tool-call limit exhausted: used=%d limit=%d", calls-1, options.ToolCallLimit)
-			}
 			if !options.UnlimitedTools && calls > RuntimeToolCallSafetyCap {
 				return result, fmt.Errorf("runtime tool-call safety cap exhausted: used=%d limit=%d", calls-1, RuntimeToolCallSafetyCap)
 			}
@@ -257,6 +254,9 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 				}
 				toolResult, boundary = cached.Result, cached.Boundary
 			} else {
+				if options.ToolCallLimit > 0 && len(replays) >= options.ToolCallLimit {
+					return result, fmt.Errorf("business tool-call limit exhausted: used=%d limit=%d", len(replays), options.ToolCallLimit)
+				}
 				name := strings.TrimPrefix(p.Tool, "polis_")
 				if c.recovery != nil {
 					c.recovery.beforeTool(c, name)
