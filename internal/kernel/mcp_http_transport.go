@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,6 +163,10 @@ func httpRoundTrip(ctx context.Context, endpoint string, id int, method string, 
 	if len(body) == 0 {
 		return nil, core.Malformed
 	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(body, &fields); err != nil || !matchesJSONResponseID(fields["id"], id) {
+		return nil, core.Malformed
+	}
 	var msg struct {
 		Result json.RawMessage `json:"result"`
 		Error  json.RawMessage `json:"error"`
@@ -175,6 +181,23 @@ func httpRoundTrip(ctx context.Context, endpoint string, id int, method string, 
 		return nil, core.Malformed
 	}
 	return msg.Result, nil
+}
+
+func matchesJSONResponseID(raw json.RawMessage, id int) bool {
+	if len(raw) == 0 || (raw[0] != '-' && (raw[0] < '0' || raw[0] > '9')) {
+		return false
+	}
+	number := string(raw)
+	if i := strings.IndexAny(number, "eE"); i >= 0 {
+		exponent, err := strconv.Atoi(number[i+1:])
+		// Bound the work of Rat.SetString. Beyond this range, a nonzero
+		// mantissa cannot represent an int, given its encoded length.
+		if err != nil || exponent < -len(number)-20 || exponent > len(number)+20 {
+			return id == 0 && strings.Trim(number[:i], "-0.") == ""
+		}
+	}
+	value, ok := new(big.Rat).SetString(number)
+	return ok && value.IsInt() && value.Num().Cmp(big.NewInt(int64(id))) == 0
 }
 
 func QualifyStreamableHTTPMCP(ctx context.Context, endpoint string) (StdioProbeResult, error) {
