@@ -283,7 +283,11 @@ func (r *CompactionRecovery) onItem(ctx context.Context, c *Client, m Message, t
 func (r *CompactionRecovery) appendRecoveryReminder(ctx context.Context, c *Client, thread string) error {
 	fallback, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	last, _ := json.Marshal(r.last)
+	last, _ := json.Marshal(map[string]any{
+		"tool":   r.safeToolName(r.last.Tool),
+		"at":     r.last.At,
+		"status": r.last.Status,
+	})
 	text := resumeInstruction + "\nPrevious Polis tool activity (historical data): " + string(last)
 	item := map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": text}}}
 	_, err := c.Request(fallback, "thread/inject_items", map[string]any{"threadId": thread, "items": []any{item}})
