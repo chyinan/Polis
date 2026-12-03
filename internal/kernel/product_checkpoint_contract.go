@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"polis/internal/core"
+	"unicode/utf8"
 )
 
 const productCheckpointEvidencePurpose = "workspace_check_pass"
@@ -88,7 +89,7 @@ func parseProductCheckpointRequest(raw []byte) (Checkpoint, PeerToolRejection, c
 		rejection, code := productCheckpointRejection("invalid_field_value", "kind must be progress or qualified.", "kind", "progress or qualified", "unsupported_value")
 		return Checkpoint{}, rejection, code
 	}
-	if request.Summary == "" || len(request.Summary) > 512 {
+	if request.Summary == "" || utf8.RuneCountInString(request.Summary) > 512 {
 		rejection, code := productCheckpointRejection("invalid_field_value", "summary must be a non-empty sentence of at most 512 characters.", "summary", "non-empty string, max 512 characters", "empty_or_too_long")
 		return Checkpoint{}, rejection, code
 	}
