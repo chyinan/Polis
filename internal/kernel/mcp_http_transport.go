@@ -52,7 +52,7 @@ func isLocalMCPHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func postMCPHTTP(ctx context.Context, endpoint string, payload any) (json.RawMessage, int, error) {
+func postMCPHTTP(ctx context.Context, endpoint string, payload any, responseID *int) (json.RawMessage, int, error) {
 	u, err := validateMCPHTTPEndpoint(endpoint)
 	if err != nil {
 		return nil, 0, err
@@ -83,7 +83,7 @@ func postMCPHTTP(ctx context.Context, endpoint string, payload any) (json.RawMes
 	}
 	ct := resp.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "text/event-stream") {
-		msg, err := readFirstSSEJSON(resp.Body)
+		msg, err := readSSEResponse(resp.Body, responseID)
 		return msg, status, err
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, mcpHTTPMaxBody+1))
@@ -100,25 +100,32 @@ func postMCPHTTP(ctx context.Context, endpoint string, payload any) (json.RawMes
 	return json.RawMessage(data), status, nil
 }
 
-func readFirstSSEJSON(r io.Reader) (json.RawMessage, error) {
+func readSSEResponse(r io.Reader, responseID *int) (json.RawMessage, error) {
 	sc := bufio.NewScanner(r)
 	buf := make([]byte, 0, 64*1024)
 	sc.Buffer(buf, mcpHTTPMaxBody)
 	var dataLines []string
+	var dataSize int
 	for sc.Scan() {
 		line := sc.Text()
 		if line == "" {
 			if len(dataLines) > 0 {
 				payload := strings.Join(dataLines, "\n")
-				if strings.TrimSpace(payload) != "" {
+				if matchesSSEResponse(payload, responseID) {
 					return json.RawMessage([]byte(payload)), nil
 				}
 				dataLines = nil
+				dataSize = 0
 			}
 			continue
 		}
 		if strings.HasPrefix(line, "data:") {
-			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+			value := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			dataSize += len(value) + 1
+			if dataSize > mcpHTTPMaxBody {
+				return nil, core.TooLarge
+			}
+			dataLines = append(dataLines, value)
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -126,15 +133,28 @@ func readFirstSSEJSON(r io.Reader) (json.RawMessage, error) {
 	}
 	if len(dataLines) > 0 {
 		payload := strings.Join(dataLines, "\n")
-		if strings.TrimSpace(payload) != "" {
+		if matchesSSEResponse(payload, responseID) {
 			return json.RawMessage([]byte(payload)), nil
 		}
 	}
 	return nil, core.Malformed
 }
 
+func matchesSSEResponse(payload string, responseID *int) bool {
+	if responseID == nil {
+		return strings.TrimSpace(payload) != ""
+	}
+	var msg struct {
+		ID     *int            `json:"id"`
+		Result json.RawMessage `json:"result"`
+		Error  json.RawMessage `json:"error"`
+	}
+	return json.Unmarshal([]byte(payload), &msg) == nil && msg.ID != nil &&
+		*msg.ID == *responseID && (len(msg.Result) > 0 || len(msg.Error) > 0)
+}
+
 func httpRoundTrip(ctx context.Context, endpoint string, id int, method string, params any) (json.RawMessage, error) {
-	body, _, err := postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	body, _, err := postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}, &id)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +192,7 @@ func QualifyStreamableHTTPMCP(ctx context.Context, endpoint string) (StdioProbeR
 		return StdioProbeResult{}, err
 	}
 	// Best-effort initialized notification (no id).
-	_, _, _ = postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}})
+	_, _, _ = postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil)
 	toolsResult, err := httpRoundTrip(ctx, endpoint, 2, "tools/list", map[string]any{})
 	if err != nil {
 		return StdioProbeResult{}, err
@@ -216,7 +236,7 @@ func CallStreamableHTTPMCPTool(ctx context.Context, endpoint, toolName string, a
 	if err != nil {
 		return StdioCallResult{}, err
 	}
-	_, _, _ = postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}})
+	_, _, _ = postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil)
 	var init struct {
 		ProtocolVersion string `json:"protocolVersion"`
 		ServerInfo      struct {
