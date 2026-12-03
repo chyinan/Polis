@@ -1,0 +1,63 @@
+/* pattern: Imperative Shell */
+
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 55%, transparent); }
+  100% { box-shadow: 0 0 0 7px transparent; }
+}
+
+.avatar {
+  --size: 36px;
+  position: relative;
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: var(--size);
+  height: var(--size);
+  place-items: center;
+  border-radius: 50%;
+  background: hsl(var(--hue) 70% 93%);
+  color: hsl(var(--hue) 55% 30%);
+  font-size: calc(var(--size) * 0.42);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  user-select: none;
+}
+
+:global([data-theme="dark"]) .avatar {
+  background: hsl(var(--hue) 32% 24%);
+  color: hsl(var(--hue) 70% 82%);
+}
+
+.avatar[data-size="sm"] {
+  --size: 24px;
+}
+
+.avatar[data-size="lg"] {
+  --size: 48px;
+}
+
+.avatar[data-activity]::after {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: calc(var(--size) * 0.3);
+  min-width: 9px;
+  height: calc(var(--size) * 0.3);
+  min-height: 9px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--text-disabled);
+  content: "";
+}
+
+.avatar[data-activity="active"]::after {
+  background: var(--success);
+  animation: pulse 1.8s ease-out infinite;
+}
+
+.avatar[data-activity="waiting"]::after {
+  background: var(--warning);
+}
+
+.avatar[data-activity="alert"]::after {
+  background: var(--danger);
+}

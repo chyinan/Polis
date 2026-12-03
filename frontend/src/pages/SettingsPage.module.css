@@ -1,0 +1,373 @@
+/* pattern: Imperative Shell */
+
+@keyframes riseIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- Heroes -------------------------------------------------------------------- */
+
+.companyHero,
+.runtimeHero {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-dialog);
+  background:
+    radial-gradient(ellipse 60% 120% at 100% 0%, var(--accent-subtle), transparent 70%),
+    var(--surface);
+  box-shadow: var(--shadow-panel);
+  animation: riseIn 300ms var(--ease-standard) both;
+}
+
+.companyMark,
+.runtimeIcon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--radius-panel);
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, var(--info)));
+  color: var(--on-accent);
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.companyHeroText,
+.runtimeHeroText {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  line-height: var(--leading-tight);
+}
+
+.companyHeroText strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.companyHeroText span {
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.runtimeHeroText > span {
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.runtimeHeroText strong {
+  overflow: hidden;
+  margin: 2px 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtimeHeroText small {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* ---- Forms ----------------------------------------------------------------------- */
+
+.fieldGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-5);
+}
+
+.field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.field > .fieldLabel {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.field > input,
+.field > select {
+  width: 100%;
+}
+
+.fieldError {
+  color: var(--danger);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
+
+.savedNote {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--success-subtle);
+  color: var(--success);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+/* ---- Danger zone ------------------------------------------------------------------ */
+
+.dangerZone {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border));
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.dangerZone > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.dangerZone strong {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.dangerZone p {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
+
+.dangerIcon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--danger-subtle);
+  color: var(--danger);
+}
+
+.dangerButton {
+  display: inline-flex;
+  height: var(--control-height);
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border-control));
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--danger);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+
+.dangerButton:hover {
+  border-color: var(--danger);
+  background: var(--danger-subtle);
+}
+
+.dangerButton:disabled {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-disabled);
+}
+
+/* ---- Runtime: services ---------------------------------------------------------------- */
+
+.serviceGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.service {
+  --service-color: var(--warning);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.service[data-ready="true"] {
+  --service-color: var(--success);
+}
+
+.service > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.service strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service > div > span {
+  overflow: hidden;
+  color: var(--service-color);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.serviceIcon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--service-color) 12%, var(--surface));
+  color: var(--service-color);
+}
+
+/* ---- Runtime: provider picker ------------------------------------------------------- */
+
+.providerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+
+.providerCard {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard);
+}
+
+.providerCard:hover {
+  border-color: var(--border-control-hover);
+}
+
+.providerCard[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.providerIcon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.providerCard[aria-checked="true"] .providerIcon {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.providerText {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+.providerText strong {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.providerText small {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.providerCheck {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.providerCurrent {
+  position: absolute;
+  top: -8px;
+  right: 10px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--success);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  line-height: 16px;
+}
+
+/* ---- Responsive ------------------------------------------------------------------------ */
+
+@media (max-width: 960px) {
+  .serviceGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .companyHero,
+  .runtimeHero {
+    flex-wrap: wrap;
+    padding: var(--space-4);
+  }
+
+  .fieldGrid,
+  .serviceGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dangerZone {
+    flex-wrap: wrap;
+  }
+}
