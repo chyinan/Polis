@@ -268,6 +268,12 @@ func productDeliveryDenied(reason, summary, field, expected, actual string) erro
 }
 
 func productDeliveryCodeRejection(err error) (PeerToolRejection, core.Code) {
+	var phase productDeliveryPhaseError
+	if errors.As(err, &phase) && phase.phase == "response" {
+		rejection := productDeliveryFailureRejection("delivery_response_unavailable", "The delivery has already committed. Retry the same task_submit request to retrieve the original delivery result.", "response", "committed delivery result", "response_failure")
+		rejection.TransactionOutcome = "committed"
+		return rejection, core.Integrity
+	}
 	var policy peerToolError
 	if errors.As(err, &policy) {
 		return policy.Rejection, policy.Code
@@ -278,7 +284,6 @@ func productDeliveryCodeRejection(err error) (PeerToolRejection, core.Code) {
 	if errors.Is(err, core.Conflict) {
 		return productDeliveryRequestRejection("workspace_changed_since_validation", "the workspace or delivery identity changed; re-read and validate the current workspace.", "workspace_or_delivery_conflict"), core.Conflict
 	}
-	var phase productDeliveryPhaseError
 	if errors.As(err, &phase) {
 		reason := "artifact_publication_failed"
 		if phase.phase == "staging" {
