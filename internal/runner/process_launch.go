@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -284,7 +285,7 @@ func ClassifyProcessCreateFailure(err error, workingDirectory string) *LaunchFai
 	}
 	code := osErrorCode(err)
 	switch {
-	case errors.Is(err, os.ErrNotExist) || errorCodeIs(code, 2, 3, 193):
+	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) || errorCodeIs(code, 2, 3, 193):
 		return NewLaunchFailure(LaunchPhaseProcessCreate, LaunchReasonExecutableMissing, err, false, 0)
 	case errors.Is(err, os.ErrPermission) || errorCodeIs(code, 5, 13):
 		return NewLaunchFailure(LaunchPhaseProcessCreate, LaunchReasonAccessDenied, err, false, 0)
