@@ -146,13 +146,10 @@ func matchesSSEResponse(payload string, responseID *int) bool {
 	if responseID == nil {
 		return strings.TrimSpace(payload) != ""
 	}
-	var msg struct {
-		ID     *int            `json:"id"`
-		Result json.RawMessage `json:"result"`
-		Error  json.RawMessage `json:"error"`
-	}
-	return json.Unmarshal([]byte(payload), &msg) == nil && msg.ID != nil &&
-		*msg.ID == *responseID && (len(msg.Result) > 0 || len(msg.Error) > 0)
+	var fields map[string]json.RawMessage
+	return json.Unmarshal([]byte(payload), &fields) == nil &&
+		(len(fields["result"]) > 0 || len(fields["error"]) > 0) &&
+		matchesJSONResponseID(fields["id"], *responseID)
 }
 
 func httpRoundTrip(ctx context.Context, endpoint string, id int, method string, params any) (json.RawMessage, error) {
