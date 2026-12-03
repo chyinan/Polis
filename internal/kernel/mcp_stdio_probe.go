@@ -139,7 +139,6 @@ func roundTrip(ctx context.Context, stdin io.Writer, reader *bufio.Reader, id in
 	if err := writeMCP(stdin, rpcRequest{JSONRPC: "2.0", ID: id, Method: method, Params: params}); err != nil {
 		return nil, err
 	}
-	want := strconv.Itoa(id)
 	for range mcpProbeMaxMessages {
 		body, err := readMCP(ctx, reader)
 		if err != nil {
@@ -153,7 +152,7 @@ func roundTrip(ctx context.Context, stdin io.Writer, reader *bufio.Reader, id in
 		if err = json.Unmarshal(body, &message); err != nil {
 			return nil, core.Malformed
 		}
-		if len(message.ID) == 0 || string(bytes.TrimSpace(message.ID)) != want {
+		if !matchesJSONResponseID(message.ID, id) {
 			continue
 		}
 		if len(message.Error) > 0 && string(message.Error) != "null" {
