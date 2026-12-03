@@ -166,7 +166,8 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 		}
 		if json.Unmarshal(data, &m) == nil {
 			receipt.ID = m.ID
-			if m.Outcome == "denied" {
+			switch m.Outcome {
+			case "denied", "failed", "timeout":
 				state = "returned an error"
 			}
 			raw, _ := json.Marshal(m)
