@@ -174,6 +174,10 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 	}
 	_ = json.Unmarshal(fields["receipt"], &receipt)
 	preview := string(result)
+	if data := fields["data"]; tool == "workspace_check" && len(data) > 0 && len(fields["operator_instructions"]) > 0 {
+		// Keep the check report visible when an attached instruction fills the preview.
+		preview = string(data)
+	}
 	if data := fields["data"]; len(data) > 0 && tool == "mcp_call" {
 		var m struct {
 			ID      string          `json:"id"`
