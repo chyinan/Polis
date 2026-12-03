@@ -46,9 +46,13 @@ func inlineReviewEvidence(section, evidence string) string {
 // Legacy review notes include a full copy of the diff and report. Keep the
 // work order and commit in task context and present evidence once, at dispatch.
 func (m *MaintenanceEmployeeTools) reviewNote(note string) string {
-	marker := "\nCandidate " + m.Case.Evidence.CandidateCommit
-	if header, _, found := strings.Cut(note, marker); found {
-		return header + marker
+	e := m.Case.Evidence
+	if e.CandidateCommit == "" {
+		return note
+	}
+	evidence := "\n" + e.Diff + "\n" + e.TestEvidence
+	if strings.HasSuffix(note, "\nCandidate "+e.CandidateCommit+evidence) {
+		return strings.TrimSuffix(note, evidence)
 	}
 	return note
 }
