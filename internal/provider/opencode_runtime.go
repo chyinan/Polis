@@ -163,8 +163,27 @@ func (s *openCodeSession) read() {
 func (s *openCodeSession) request(ctx context.Context, method string, params any, out any) error {
 	s.next++
 	id := s.next
-	if err := json.NewEncoder(s.process.In).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
+	}
+	written := make(chan error, 1)
+	go func() {
+		written <- json.NewEncoder(s.process.In).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	}()
+	select {
+	case <-ctx.Done():
+		// An interrupted write may leave a partial ACP request. Close this
+		// session's input and wait for the writer to exit before returning.
+		_ = s.process.In.Close()
+		<-written
+		return ctx.Err()
+	case err := <-written:
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return err
+		}
 	}
 	for {
 		select {
