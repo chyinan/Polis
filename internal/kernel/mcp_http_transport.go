@@ -152,6 +152,21 @@ func matchesSSEResponse(payload string, responseID *int) bool {
 		matchesJSONResponseID(fields["id"], *responseID)
 }
 
+const mcpHTTPMethodNotFound = -32601
+
+type mcpHTTPRPCError struct {
+	method string
+	code   int64
+}
+
+func (e *mcpHTTPRPCError) Error() string {
+	return fmt.Sprintf("%v: mcp http %s failed", core.Denied, e.method)
+}
+
+func (e *mcpHTTPRPCError) Unwrap() error {
+	return core.Denied
+}
+
 func httpRoundTrip(ctx context.Context, endpoint string, id int, method string, params any) (json.RawMessage, error) {
 	body, _, err := postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}, &id)
 	if err != nil {
@@ -164,20 +179,27 @@ func httpRoundTrip(ctx context.Context, endpoint string, id int, method string, 
 	if err = json.Unmarshal(body, &fields); err != nil || !matchesJSONResponseID(fields["id"], id) {
 		return nil, core.Malformed
 	}
-	var msg struct {
-		Result json.RawMessage `json:"result"`
-		Error  json.RawMessage `json:"error"`
+	result, hasResult := fields["result"]
+	rpcErrorRaw := fields["error"]
+	if len(rpcErrorRaw) > 0 && string(bytes.TrimSpace(rpcErrorRaw)) != "null" {
+		var version string
+		var rpcError map[string]json.RawMessage
+		if json.Unmarshal(fields["jsonrpc"], &version) != nil || version != "2.0" ||
+			hasResult || json.Unmarshal(rpcErrorRaw, &rpcError) != nil {
+			return nil, core.Malformed
+		}
+		var code *int64
+		var message *string
+		if json.Unmarshal(rpcError["code"], &code) != nil || code == nil ||
+			json.Unmarshal(rpcError["message"], &message) != nil || message == nil {
+			return nil, core.Malformed
+		}
+		return nil, &mcpHTTPRPCError{method: method, code: *code}
 	}
-	if err = json.Unmarshal(body, &msg); err != nil {
+	if !hasResult {
 		return nil, core.Malformed
 	}
-	if len(msg.Error) > 0 && string(bytes.TrimSpace(msg.Error)) != "null" {
-		return nil, fmt.Errorf("%w: mcp http %s failed", core.Denied, method)
-	}
-	if len(msg.Result) == 0 {
-		return nil, core.Malformed
-	}
-	return msg.Result, nil
+	return result, nil
 }
 
 func matchesJSONResponseID(raw json.RawMessage, id int) bool {
@@ -219,7 +241,10 @@ func QualifyStreamableHTTPMCP(ctx context.Context, endpoint string) (StdioProbeR
 	}
 	resourcesResult, err := httpRoundTrip(ctx, endpoint, 3, "resources/list", map[string]any{})
 	if err != nil {
-		// resources/list may be unsupported; treat as empty for bounded qualification.
+		var rpcErr *mcpHTTPRPCError
+		if !errors.As(err, &rpcErr) || rpcErr.code != mcpHTTPMethodNotFound {
+			return StdioProbeResult{}, err
+		}
 		resourcesResult = json.RawMessage(`{"resources":[]}`)
 	}
 	result, err := probeResult(initResult, toolsResult, resourcesResult)
