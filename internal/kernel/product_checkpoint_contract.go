@@ -185,7 +185,7 @@ func validateProductCheckpointStrings(field string, values []string, allowEmpty 
 		return rejection, code
 	}
 	for index, value := range values {
-		if value == "" || len(value) > 512 {
+		if value == "" || utf8.RuneCountInString(value) > 512 {
 			rejection, code := productCheckpointRejection("invalid_field_value", "checkpoint array entries must be non-empty strings of at most 512 characters.", field+"["+itoa(index)+"]", "non-empty string, max 512 characters", "empty_or_too_long")
 			return rejection, code
 		}
