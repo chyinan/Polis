@@ -129,7 +129,7 @@ func parseProductCheckpointRequest(raw []byte) (Checkpoint, PeerToolRejection, c
 		rejection, code := productCheckpointRejection("invalid_field_value", "next_action accepts at most 512 characters.", "next_action", "string, max 512 characters", "too_long")
 		return Checkpoint{}, rejection, code
 	}
-	if len(request.EvidenceRefs) == 0 {
+	if request.Kind == CheckpointQualified && len(request.EvidenceRefs) == 0 {
 		rejection, code := productCheckpointRejection("missing_required_field", "include at least one current workspace_check receipt reference.", "evidence_refs", "array with 1 to 8 typed receipt references", "empty_array")
 		return Checkpoint{}, rejection, code
 	}

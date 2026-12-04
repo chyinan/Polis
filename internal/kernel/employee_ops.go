@@ -349,8 +349,10 @@ func (k *Kernel) txCheckpoint(ctx context.Context, b Binding, key string, c Chec
 	if c.Kind == CheckpointProgress && c.NextAction == "" {
 		return Receipt{}, core.Malformed
 	}
-	if rejection, code := validateEvidenceRefs(c.EvidenceRefs); code != "" {
-		return Receipt{}, peerToolError{Code: code, Rejection: rejection}
+	if !product || c.Kind != CheckpointProgress || len(c.EvidenceRefs) != 0 {
+		if rejection, code := validateEvidenceRefs(c.EvidenceRefs); code != "" {
+			return Receipt{}, peerToolError{Code: code, Rejection: rejection}
+		}
 	}
 	return k.TXWrite(ctx, b.scope, &b, key, "work.checkpoint", c, func(tx pgx.Tx) (Receipt, error) {
 		var digest string

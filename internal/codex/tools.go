@@ -187,7 +187,7 @@ func productCheckpointProperties() map[string]any {
 		"facts":     map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 512}},
 		"decisions": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 512}},
 		"rejected":  map[string]any{"type": "array", "maxItems": 8, "description": "Use [] when no evidence was rejected.", "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 512}},
-		"evidence_refs": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "description": "Each reference must be a current workspace_check PASS receipt for this Task/session/workspace.", "items": map[string]any{
+		"evidence_refs": map[string]any{"type": "array", "maxItems": 8, "description": "Use [] for progress without evidence. Qualified checkpoints require at least one reference. Each reference must be a current workspace_check PASS receipt for this Task/session/workspace.", "items": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"required":             []string{"receipt_id", "proves"},
