@@ -174,6 +174,25 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 	}
 	_ = json.Unmarshal(fields["receipt"], &receipt)
 	preview := string(result)
+	if tool == "task_submit" && string(fields["error"]) == `"PEER_CHANGE_PENDING"` {
+		// Put the submission diagnosis and message metadata before the long body.
+		var message struct {
+			ID                  string `json:"id"`
+			Sender              string `json:"sender"`
+			ChangesRequirements bool   `json:"changes_requirements"`
+			Body                string `json:"body"`
+		}
+		if json.Unmarshal(fields["peer_message"], &message) == nil && message.ChangesRequirements {
+			deferred := struct {
+				Error       json.RawMessage `json:"error"`
+				Detail      json.RawMessage `json:"detail"`
+				PeerMessage any             `json:"peer_message"`
+			}{fields["error"], fields["detail"], message}
+			if raw, err := json.Marshal(deferred); err == nil {
+				preview = string(raw)
+			}
+		}
+	}
 	if data := fields["data"]; len(data) > 0 && len(fields["operator_instructions"]) > 0 &&
 		(tool == "workspace_check" || (tool == "peer_receive" && state == "returned")) {
 		// Keep the tool data visible when an attached instruction fills the preview.
