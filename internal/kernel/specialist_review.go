@@ -17,20 +17,30 @@ func handoffMessage(ctx context.Context, tx pgx.Tx, s Scope, mission, task, send
 	return appendEvent(ctx, tx, s, "mission.peer.sent", Receipt{ID: id, Employee: sender, Status: "persisted"})
 }
 func (k *Kernel) assignSpecialists(ctx context.Context, tx pgx.Tx, s Scope, t Task, manager, note string) error {
-	for _, job := range []struct{ role, phase, goal string }{
-		{"frontend", "impact", "Assess user-visible behavior, frontend/API compatibility, and edge cases. Explain the evidence even if there is no UI impact."},
-		{"review", "acceptance", "Independently assess correctness, regression coverage and acceptance criteria."},
-	} {
-		var owner string
+	jobs := []struct{ role, phase, goal, owner string }{
+		{"frontend", "impact", "Assess user-visible behavior, frontend/API compatibility, and edge cases. Explain the evidence even if there is no UI impact.", ""},
+		{"review", "acceptance", "Independently assess correctness, regression coverage and acceptance criteria.", ""},
+	}
+	for i := range jobs {
+		job := &jobs[i]
 		err := tx.QueryRow(ctx, `SELECT id FROM employees WHERE company_id=$1 AND enabled AND NOT standby AND role_name=$2 AND id NOT IN ($3,$4)
- ORDER BY (manager_id=$4) DESC NULLS LAST,id LIMIT 1`, s.company, job.role, t.Owner, manager).Scan(&owner)
+ ORDER BY (manager_id=$4) DESC NULLS LAST,id LIMIT 1`, s.company, job.role, t.Owner, manager).Scan(&job.owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if err = k.insertHandoff(ctx, tx, s, t, owner, job.phase, job.goal+"\n"+note, supervisorContract()); err != nil {
+	}
+	for i, job := range jobs {
+		if job.owner == "" {
+			continue
+		}
+		handoff := job.goal
+		if peer := jobs[1-i].owner; peer != "" {
+			handoff += "\nYour fellow specialist's employee ID is " + peer + ". Send your concrete findings or questions in Chinese to that employee with peer_send. Check for their reply with peer_receive at most twice. Address any reply in your verdict and submit even if no reply arrives."
+		}
+		if err := k.insertHandoff(ctx, tx, s, t, job.owner, job.phase, handoff+"\n"+note, supervisorContract()); err != nil {
 			return err
 		}
 	}
