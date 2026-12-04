@@ -397,7 +397,44 @@ func (l *verificationLog) result(exit int) VerificationRun {
 	default:
 		out.Outcome = "passed"
 	}
+	if len(l.failedNames) > 0 {
+		out.Output = l.withFailureSummary(out.Output)
+	}
 	return out
+}
+
+func (l *verificationLog) withFailureSummary(output string) string {
+	names := make([]string, 0, len(l.failedNames))
+	for name := range l.failedNames {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	// Fit inside the persisted 3 KiB head excerpt.
+	const omitted = "[more failed tests omitted]\n"
+	const marker = "\n[verifier output truncated]\n"
+	limit := min(2<<10, l.text.limit)
+	var summary strings.Builder
+	summary.WriteString("Failed tests:\n")
+	for _, name := range names {
+		if summary.Len()+len(name)+1+len(omitted) > limit {
+			summary.WriteString(omitted)
+			break
+		}
+		summary.WriteString(name)
+		summary.WriteByte('\n')
+	}
+	if summary.Len()+len(marker) > l.text.limit {
+		return output
+	}
+	if summary.Len()+len(output) > l.text.limit {
+		budget := l.text.limit - summary.Len() - len(marker)
+		tail := min(len(l.tail), budget/2)
+		// Use the original head buffer to avoid repeating its truncation marker.
+		head := l.text.buffer.Bytes()[:min(l.text.buffer.Len(), budget-tail)]
+		output = strings.ToValidUTF8(string(head), "") + marker + strings.ToValidUTF8(output[len(output)-tail:], "")
+	}
+	return summary.String() + output
 }
 
 func (e Engine) runSnapshot(ctx context.Context, host, image, revision string) (result VerificationRun, runError error) {
