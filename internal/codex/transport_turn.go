@@ -350,6 +350,8 @@ func nextTurnDeadline(totalCtx context.Context, firstOutput bool, firstOutputDea
 	var deadline time.Time
 	if !firstOutput {
 		deadline = firstOutputDeadline
+	} else if !reconnect.IsZero() {
+		deadline = reconnect
 	} else {
 		deadline = lastValid.Add(idle)
 	}
