@@ -200,20 +200,34 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 	}
 	if data, peer := fields["data"], fields["peer_message"]; tool == "workspace_check" &&
 		len(data) > 0 && len(peer) > 0 && (len(fields["operator_instructions"]) > 0 || len([]rune(preview)) > 1500) {
-		// Keep the validation report and peer change metadata ahead of the body.
+		// Keep the validation report and peer message metadata ahead of the body.
 		var message struct {
 			ID                  string `json:"id"`
 			Sender              string `json:"sender"`
-			ChangesRequirements bool   `json:"changes_requirements"`
+			ChangesRequirements *bool  `json:"changes_requirements,omitempty"`
 			Body                string `json:"body"`
 		}
-		if json.Unmarshal(peer, &message) == nil && message.ChangesRequirements {
+		if json.Unmarshal(peer, &message) == nil {
 			ordered := struct {
 				Data        json.RawMessage `json:"data"`
 				PeerMessage any             `json:"peer_message"`
-			}{data, message}
-			if raw, err := json.Marshal(ordered); err == nil {
-				preview = string(raw)
+			}{data, &message}
+			reorder := message.ChangesRequirements != nil && *message.ChangesRequirements
+			if !reorder && message.ID != "" && message.Sender != "" && message.Body != "" && len([]rune(preview)) > 1500 {
+				// Check the encoded prefix so JSON escapes count toward the preview limit.
+				body := message.Body
+				for _, first := range body {
+					message.Body = string(first)
+					break
+				}
+				prefix, err := json.Marshal(ordered)
+				reorder = err == nil && len([]rune(string(prefix)))-len(`"}}`) <= 1500
+				message.Body = body
+			}
+			if reorder {
+				if raw, err := json.Marshal(ordered); err == nil {
+					preview = string(raw)
+				}
 			}
 		}
 	}
