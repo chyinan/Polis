@@ -41,6 +41,7 @@ export function NotificationSettingsPage({api, companyId}: NotificationSettingsP
   const [qqAppSecret, setQqAppSecret] = useState('');
   const [clearQqSecret, setClearQqSecret] = useState(false);
   const [qqTargetKind, setQqTargetKind] = useState<'user' | 'group'>('user');
+  const [liaison,setLiaison]=useState(false);
   const [qqSandbox, setQqSandbox] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [messageTone, setMessageTone] = useState<'status' | 'error'>('status');
@@ -74,10 +75,11 @@ export function NotificationSettingsPage({api, companyId}: NotificationSettingsP
     setEnabled(route.enabled);
     setDestination(adapter === 'local' ? route.destination || 'local://workbench' : '');
     if (adapter === 'qq_official') {
-      const config = route.config as {appId?: unknown; targetKind?: unknown; sandbox?: unknown};
+      const config = route.config as {appId?: unknown; targetKind?: unknown; sandbox?: unknown; liaison?: boolean};
       setQqAppId(typeof config.appId === 'string' ? config.appId : '');
       setQqTargetKind(config.targetKind === 'group' ? 'group' : 'user');
       setQqSandbox(config.sandbox === true);
+      setLiaison(config.liaison === true);
     }
   }, [adapter, routesByAdapter]);
 
@@ -114,7 +116,7 @@ export function NotificationSettingsPage({api, companyId}: NotificationSettingsP
         const appId = qqAppId.trim();
         if (appId === '') throw new Error('请填写 QQ 机器人 AppID');
         if (target === '') throw new Error('请填写目标 OpenID（已保存的目标不会回显）');
-        await configure.mutateAsync({adapter, destination: target, enabled, config: {appId, targetKind: qqTargetKind, sandbox: qqSandbox}, secret: qqAppSecret.trim() || undefined, clearSecret: clearQqSecret || undefined, requestId});
+        await configure.mutateAsync({adapter, destination: target, enabled, config: {appId, targetKind: qqTargetKind, sandbox: qqSandbox, liaison:liaison && qqTargetKind==='user'}, secret: qqAppSecret.trim() || undefined, clearSecret: clearQqSecret || undefined, requestId});
         setQqAppSecret('');
         setClearQqSecret(false);
       }
@@ -180,7 +182,7 @@ export function NotificationSettingsPage({api, companyId}: NotificationSettingsP
           </> : null}
 
           {adapter === 'qq_official' ? <>
-            <label className={shared.formLabel}>AppID<input className={shared.formField} onChange={event => setQqAppId(event.target.value)} placeholder="QQ 开放平台机器人 AppID" spellCheck={false} value={qqAppId} /></label>
+            <label className={shared.formLabel}>AppID<input className={shared.formField} onChange={event => {setQqAppId(event.target.value); setLiaison(false);}} placeholder="QQ 开放平台机器人 AppID" spellCheck={false} value={qqAppId} /></label>
             <label className={shared.formLabel}>AppSecret<input autoComplete="off" className={shared.formField} onChange={event => { setQqAppSecret(event.target.value); setClearQqSecret(false); }} placeholder={secretConfigured && !clearQqSecret ? '已保存，留空则不修改' : '粘贴 AppSecret'} type="password" value={qqAppSecret} /><span className={shared.formHint}>只保存在本机，不会回显。</span></label>
             <label className={shared.formLabel}>发给谁
               <select className={shared.formField} onChange={event => setQqTargetKind(event.target.value as 'user' | 'group')} value={qqTargetKind}>
@@ -188,10 +190,11 @@ export function NotificationSettingsPage({api, companyId}: NotificationSettingsP
                 <option value="group">群聊（group_openid）</option>
               </select>
             </label>
-            <label className={shared.formLabel}>目标 OpenID<input className={shared.formField} onChange={event => setDestination(event.target.value)} placeholder={currentRoute === null ? '用户或群的 OpenID' : '已保存，重新填写才会修改'} spellCheck={false} value={destination} /></label>
+            <label className={shared.formLabel}>目标 OpenID<input className={shared.formField} onChange={event => {setDestination(event.target.value); setLiaison(false);}} placeholder={currentRoute === null ? '用户或群的 OpenID' : '已保存，重新填写才会修改'} spellCheck={false} value={destination} /></label>
           </> : null}
         </div>
 
+        {adapter === 'qq_official' && qqTargetKind==='user' && <label className={shared.checkboxLabel}><input type="checkbox" checked={liaison} onChange={e=>setLiaison(e.target.checked)} /><span>老板联络 Agent<span className={shared.checkboxHint}>授权此 OpenID 私聊下达任务。发送“状态”或“@员工姓名 指导内容”。{liaison && String((query.data.routes.find(r=>r.adapter==='qq_official')?.config as {liaisonState?:string})?.liaisonState ?? '')}</span></span></label>}
         {adapter === 'qq_official' ? <label className={shared.checkboxLabel}><input checked={qqSandbox} onChange={event => setQqSandbox(event.target.checked)} type="checkbox" /><span>使用沙箱环境<span className={shared.checkboxHint}>sandbox.api.sgroup.qq.com</span></span></label> : null}
         {adapter === 'webhook' && secretConfigured ? <label className={shared.checkboxLabel}><input checked={clearWebhookSecret} onChange={event => { setClearWebhookSecret(event.target.checked); if (event.target.checked) setWebhookSecret(''); }} type="checkbox" />清除已保存的签名密钥</label> : null}
         {adapter === 'qq_official' && secretConfigured ? <label className={shared.checkboxLabel}><input checked={clearQqSecret} onChange={event => { setClearQqSecret(event.target.checked); if (event.target.checked) setQqAppSecret(''); }} type="checkbox" />清除已保存的 AppSecret</label> : null}

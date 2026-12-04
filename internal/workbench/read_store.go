@@ -64,8 +64,8 @@ func (s *PostgresReadStore) ensureSchema(ctx context.Context) error {
 	if err := s.pool.QueryRow(ctx, "SELECT COALESCE(max(version_id),0) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
 		return err
 	}
-	if version != 26 {
-		return fmt.Errorf("workbench read store requires schema 26, got %d", version)
+	if version != 27 {
+		return fmt.Errorf("workbench read store requires schema 27, got %d", version)
 	}
 	return nil
 }
@@ -441,7 +441,7 @@ func (s *PostgresReadStore) ListNotifications(ctx context.Context, companyID str
 	}
 	defer tx.Rollback(ctx)
 	view := NotificationsView{Routes: []NotificationRouteView{}, Deliveries: []NotificationDeliveryView{}}
-	routes, err := tx.Query(ctx, `SELECT id,adapter,enabled,destination,status,config FROM notification_routes WHERE company_id=$1 ORDER BY id`, companyID)
+	routes, err := tx.Query(ctx, `SELECT id,adapter,enabled,destination,status,config || jsonb_build_object('liaisonState',liaison_state) FROM notification_routes WHERE company_id=$1 ORDER BY id`, companyID)
 	if err != nil {
 		return NotificationsView{}, err
 	}

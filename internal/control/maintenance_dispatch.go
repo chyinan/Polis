@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"polis/internal/core"
+	"polis/internal/provider"
 )
 
 // RunMaintenanceDispatcher schedules only companies that opted in. The caller
@@ -18,6 +19,13 @@ func (s *Service) RunMaintenanceDispatcher(ctx context.Context) {
 	var reporting sync.WaitGroup
 	reporting.Go(func() { s.runtime.RunNotificationDelivery(ctx) })
 	if workers, ok := s.worker.(*RealProviderWorkerAdapter); ok {
+		if workers.localCodex != nil {
+			reporting.Go(func() {
+				s.runtime.RunQQLiaisons(ctx, func(ctx context.Context, input string) (string, string, error) {
+					return provider.RouteQQ(ctx, *workers.localCodex, input)
+				})
+			})
+		}
 		reporting.Go(func() { s.runPublisher(ctx) })
 		reporting.Go(func() { runDispatchLoop(ctx, "employee handoffs", workers.dispatchReportingWork) })
 	}

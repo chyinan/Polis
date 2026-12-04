@@ -133,7 +133,25 @@ func (s *Service) startMaintenance(ctx context.Context, companyID, caseID, reque
 	if repair.IsEvolution && !evolution.Enabled {
 		return kernel.MaintenanceCase{}, core.ConflictError{Reason: "持续自进化已暂停。恢复后可继续这项使命。", CurrentState: "paused"}
 	}
-	employee, err := s.repairEmployee(ctx, company, engine, repair.EmployeeID, repair.IsEvolution)
+	pinned := repair.EmployeeID
+	manager, err := s.runtime.QQCaseManager(ctx, companyID, caseID)
+	if err != nil {
+		return kernel.MaintenanceCase{}, err
+	}
+	if manager != "" {
+		found := false
+		for _, e := range company.Roster {
+			if !e.Standby && e.ManagerID == manager && (pinned == "" || pinned == e.ID) {
+				pinned = e.ID
+				found = true
+				break
+			}
+		}
+		if !found {
+			return kernel.MaintenanceCase{}, core.Conflict
+		}
+	}
+	employee, err := s.repairEmployee(ctx, company, engine, pinned, repair.IsEvolution || manager != "")
 	if err != nil {
 		return kernel.MaintenanceCase{}, err
 	}

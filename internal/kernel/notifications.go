@@ -139,6 +139,9 @@ func normalizeNotificationConfig(adapter string, config json.RawMessage) (json.R
 			return nil, core.Malformed
 		}
 		out := map[string]any{"appId": appID, "targetKind": targetKind}
+		if liaison, _ := obj["liaison"].(bool); liaison && targetKind == "user" {
+			out["liaison"] = true
+		}
 		if sandbox, ok := obj["sandbox"].(bool); ok {
 			out["sandbox"] = sandbox
 		}
@@ -570,7 +573,12 @@ func sendQQOfficialNotification(ctx context.Context, companyID string, route not
 	if cfg.TargetKind == "group" {
 		path = fmt.Sprintf("/v2/groups/%s/messages", url.PathEscape(route.Destination))
 	}
-	msgBody, _ := json.Marshal(map[string]any{"content": content, "msg_type": 0})
+	message := map[string]any{"content": content, "msg_type": 0}
+	if id, ok := p["msg_id"].(string); ok {
+		message["msg_id"] = id
+		message["msg_seq"] = p["msg_seq"]
+	}
+	msgBody, _ := json.Marshal(message)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(msgBody))
 	if err != nil {
 		return "failed", "QQ_REQUEST_INVALID", err
