@@ -346,22 +346,18 @@ WHERE s.company_id=$1 AND s.id=$2 AND s.state='active'`, b.scope.company, b.sess
 		if err = rows.Scan(&checkID, &passed, &raw); err != nil {
 			return out, err
 		}
-		if !passed {
-			hadFailed = true
-			continue
-		}
 		var result taskvalidation.Result
 		if json.Unmarshal(raw, &result) != nil {
 			return out, productDeliveryDenied("validation_receipt_invalid", "the validation receipt is not a valid product validation result.", "validation_receipt", "typed current product validation result", "malformed_report")
-		}
-		if result.Status != taskvalidation.StatusPass {
-			hadFailed = true
-			continue
 		}
 		if result.TaskID != task.ID || result.MissionID != missionID || result.ConfigurationDigest != bindingDigest || result.WorkspaceDigest != digest || result.WorkspaceRevision < 1 || result.WorkspaceRevision > workspaceRevision || result.SessionID != b.session || result.Epoch != epoch {
 			return out, productDeliveryDenied("validation_receipt_invalid", "the validation receipt does not belong to the current Task, binding, session or workspace revision.", "validation_receipt", "current Task/session/binding/workspace PASS receipt", "binding_mismatch")
 		}
 		if result.WorkspaceRevision < workspaceRevision {
+			continue
+		}
+		if !passed || result.Status != taskvalidation.StatusPass {
+			hadFailed = true
 			continue
 		}
 		out.CheckID = checkID
@@ -382,7 +378,7 @@ WHERE s.company_id=$1 AND s.id=$2 AND s.state='active'`, b.scope.company, b.sess
 		return out, err
 	}
 	if anyChecks > 0 {
-		return out, productDeliveryDenied("validation_receipt_stale", "the validation receipt belongs to an older workspace revision or digest; validate the current workspace again.", "validation_receipt", "current workspace PASS receipt", "stale_workspace")
+		return out, productDeliveryDenied("validation_receipt_stale", "the validation receipt belongs to an older workspace revision or digest; run workspace_check again.", "validation_receipt", "current workspace PASS receipt", "stale_workspace")
 	}
 	return out, productDeliveryDenied("validation_required", "run workspace_check and obtain a PASS receipt before task_submit.", "validation_receipt", "current PASS receipt", "missing")
 }
