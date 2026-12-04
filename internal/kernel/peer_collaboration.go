@@ -332,8 +332,20 @@ func (k *Kernel) PeerHandoverBoundarySnapshot(ctx context.Context, b Binding, ha
 var peerHandoverStageName = regexp.MustCompile(`^\.stage-[0-9a-f]{32}$`)
 
 func peerHandoverCAS(root, company string) ([]PeerHandoverCASBlob, error) {
+	if !core.ValidID(company) {
+		return nil, core.Malformed
+	}
 	companyDir := filepath.Join(root, company)
 	info, err := os.Lstat(companyDir)
+	if errors.Is(err, os.ErrNotExist) {
+		// A company directory is created on its first blob write.
+		storage, err := os.OpenRoot(root)
+		if err != nil {
+			return nil, err
+		}
+		defer storage.Close()
+		return []PeerHandoverCASBlob{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
