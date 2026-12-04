@@ -213,12 +213,14 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 		}
 	}
 	if data := fields["data"]; len(data) > 0 && tool == "mcp_call" {
+		// Keep the delivered message visible before potentially large MCP output.
 		var m struct {
-			ID      string          `json:"id"`
-			Outcome string          `json:"outcome"`
-			Result  json.RawMessage `json:"resultJson"`
-			Code    string          `json:"code"`
-			Error   json.RawMessage `json:"errorJson,omitempty"`
+			PeerMessage json.RawMessage `json:"peer_message,omitempty"`
+			ID          string          `json:"id"`
+			Outcome     string          `json:"outcome"`
+			Result      json.RawMessage `json:"resultJson"`
+			Code        string          `json:"code"`
+			Error       json.RawMessage `json:"errorJson,omitempty"`
 		}
 		if json.Unmarshal(data, &m) == nil {
 			receipt.ID = m.ID
@@ -226,6 +228,7 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 			case "denied", "failed", "timeout":
 				state = "returned an error"
 			}
+			m.PeerMessage = fields["peer_message"]
 			raw, _ := json.Marshal(m)
 			preview = string(raw)
 		}
