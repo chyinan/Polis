@@ -276,11 +276,13 @@ func QualifyStreamableHTTPMCP(ctx context.Context, endpoint string) (StdioProbeR
 	if _, _, err := op.post(ctx, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil); err != nil {
 		return StdioProbeResult{}, err
 	}
-	toolsResult, err := op.roundTrip(ctx, 2, "tools/list", map[string]any{})
+	toolsResult, resourceID, err := probeToolPages(func(id int, params map[string]any) (json.RawMessage, error) {
+		return op.roundTrip(ctx, id, "tools/list", params)
+	})
 	if err != nil {
 		return StdioProbeResult{}, err
 	}
-	resourcesResult, err := op.roundTrip(ctx, 3, "resources/list", map[string]any{})
+	resourcesResult, err := op.roundTrip(ctx, resourceID, "resources/list", map[string]any{})
 	if err != nil {
 		var rpcErr *mcpHTTPRPCError
 		if !errors.As(err, &rpcErr) || rpcErr.code != mcpHTTPMethodNotFound {

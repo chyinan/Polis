@@ -89,11 +89,13 @@ func qualifyStdioMCP(ctx context.Context, command string, args []string, extraEn
 	if err = writeMCP(stdin, rpcRequest{JSONRPC: "2.0", Method: "notifications/initialized"}); err != nil {
 		return StdioProbeResult{}, err
 	}
-	toolsResult, err := roundTrip(ctx, stdin, reader, 2, "tools/list", map[string]any{})
+	toolsResult, resourceID, err := probeToolPages(func(id int, params map[string]any) (json.RawMessage, error) {
+		return roundTrip(ctx, stdin, reader, id, "tools/list", params)
+	})
 	if err != nil {
 		return StdioProbeResult{}, err
 	}
-	resourcesResult, err := roundTrip(ctx, stdin, reader, 3, "resources/list", map[string]any{})
+	resourcesResult, err := roundTrip(ctx, stdin, reader, resourceID, "resources/list", map[string]any{})
 	if errors.Is(err, core.Denied) {
 		resourcesResult = json.RawMessage(`{"resources":[]}`)
 		err = nil
@@ -237,6 +239,38 @@ func readMCPFrame(reader *bufio.Reader) ([]byte, error) {
 	body := make([]byte, length)
 	_, err = io.ReadFull(reader, body)
 	return body, err
+}
+
+func probeToolPages(list func(int, map[string]any) (json.RawMessage, error)) (json.RawMessage, int, error) {
+	var tools []json.RawMessage
+	params := map[string]any{}
+	seen := map[string]struct{}{}
+	for id := 2; ; id++ {
+		result, err := list(id, params)
+		if err != nil {
+			return nil, 0, err
+		}
+		var page struct {
+			Tools      []json.RawMessage `json:"tools"`
+			NextCursor string            `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(result, &page); err != nil {
+			return nil, 0, core.Malformed
+		}
+		if len(tools)+len(page.Tools) > maxManifestListItems {
+			return nil, 0, core.TooLarge
+		}
+		tools = append(tools, page.Tools...)
+		if page.NextCursor == "" {
+			combined, err := json.Marshal(map[string][]json.RawMessage{"tools": tools})
+			return combined, id + 1, err
+		}
+		if _, repeated := seen[page.NextCursor]; repeated {
+			return nil, 0, core.Malformed
+		}
+		seen[page.NextCursor] = struct{}{}
+		params["cursor"] = page.NextCursor
+	}
 }
 
 func probeResult(initResult, toolsResult, resourcesResult json.RawMessage) (StdioProbeResult, error) {
