@@ -92,6 +92,14 @@ func (r *CodexRuntime) Readiness(ctx context.Context) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("real provider runtime root unavailable: %w", err)
 	}
+	evidenceInfo, err := os.Stat(r.config.EvidenceRoot)
+	if err == nil {
+		if !evidenceInfo.IsDir() {
+			return errors.New("real provider evidence root unavailable: expected a directory")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("real provider evidence root unavailable: %w", err)
+	}
 	if err := r.config.TransportPolicy.Validate(); err != nil {
 		return err
 	}
