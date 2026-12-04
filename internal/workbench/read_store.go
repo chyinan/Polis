@@ -1260,6 +1260,10 @@ func eventView(companyID string, row eventRow, observedAt string) ActivityEvent 
 	payload := make(map[string]any)
 	_ = json.Unmarshal([]byte(row.Payload), &payload)
 	subjectID := stringFromPayload(payload, "id")
+	evidenceRefs := []string{}
+	if row.Kind == "task.delivery" && subjectID != "" {
+		evidenceRefs = append(evidenceRefs, subjectID)
+	}
 	if subjectID == "" {
 		subjectID = fmt.Sprintf("company-seq-%d", row.Sequence)
 	}
@@ -1271,7 +1275,7 @@ func eventView(companyID string, row eventRow, observedAt string) ActivityEvent 
 		subjectKind = "worker_session"
 	case strings.Contains(row.Kind, "contract"):
 		subjectKind = "contract_revision"
-	case strings.Contains(row.Kind, "artifact"):
+	case row.Kind == "task.delivery" || strings.Contains(row.Kind, "artifact"):
 		subjectKind = "artifact"
 	case strings.Contains(row.Kind, "checkpoint"):
 		subjectKind = "checkpoint"
@@ -1298,7 +1302,7 @@ func eventView(companyID string, row eventRow, observedAt string) ActivityEvent 
 	if person != "" {
 		actor = ActivityActor{Kind: "employee", ID: person, Label: person}
 	}
-	return ActivityEvent{ID: fmt.Sprintf("%s:%d", companyID, row.Sequence), CompanySeq: stringValue(row.Sequence), OccurredAt: eventOccurredAt(payload), Kind: kind, Actor: actor, Subject: EntityRef{Kind: subjectKind, ID: subjectID, Label: row.Kind}, Summary: row.Kind, Detail: detail, Tone: tone, EvidenceRefs: []string{}, Metadata: metadata}
+	return ActivityEvent{ID: fmt.Sprintf("%s:%d", companyID, row.Sequence), CompanySeq: stringValue(row.Sequence), OccurredAt: eventOccurredAt(payload), Kind: kind, Actor: actor, Subject: EntityRef{Kind: subjectKind, ID: subjectID, Label: row.Kind}, Summary: row.Kind, Detail: detail, Tone: tone, EvidenceRefs: evidenceRefs, Metadata: metadata}
 }
 
 func eventOccurredAt(payload map[string]any) string {

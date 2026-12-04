@@ -447,7 +447,9 @@ func presentationForEventKind(rawKind string) (string, string) {
 		return "workspace_updated", "info"
 	case strings.Contains(rawKind, "checkpoint"):
 		return "checkpoint_saved", "info"
-	case strings.Contains(rawKind, "artifact"):
+	case rawKind == "artifact.stage":
+		return "workspace_updated", "info"
+	case rawKind == "task.delivery" || strings.Contains(rawKind, "artifact"):
 		return "artifact_submitted", "info"
 	case rawKind == "task.handoff.acceptance":
 		return "workspace_updated", "info"
