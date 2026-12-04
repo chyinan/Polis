@@ -81,10 +81,12 @@ func StartWithLaunchSpec(id string, spec ProcessLaunchSpec) (*Process, error) {
 		cmd.Env = spec.Environment
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	in, e := cmd.StdinPipe()
+	inR, in, e := os.Pipe()
 	if e != nil {
 		return nil, ClassifyPipeSetupFailure(e)
 	}
+	defer inR.Close()
+	cmd.Stdin = inR
 	outR, outW, e := os.Pipe()
 	if e != nil {
 		in.Close()
@@ -92,6 +94,7 @@ func StartWithLaunchSpec(id string, spec ProcessLaunchSpec) (*Process, error) {
 	}
 	errR, errW, e := os.Pipe()
 	if e != nil {
+		in.Close()
 		outR.Close()
 		outW.Close()
 		return nil, ClassifyPipeSetupFailure(e)
@@ -109,7 +112,11 @@ func StartWithLaunchSpec(id string, spec ProcessLaunchSpec) (*Process, error) {
 	outW.Close()
 	errW.Close()
 	p := &Process{cmd: cmd, spec: spec, In: in, Out: outR, Err: errR, done: make(chan struct{}), id: id}
-	go func() { p.waitErr = cmd.Wait(); close(p.done) }()
+	go func() {
+		p.waitErr = cmd.Wait()
+		in.Close()
+		close(p.done)
+	}()
 	return p, nil
 }
 func (p *Process) Stop() (StopProof, error) {
