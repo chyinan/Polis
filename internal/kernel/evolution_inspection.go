@@ -58,15 +58,33 @@ OR EXISTS(SELECT 1 FROM maintenance_cases WHERE company_id=$1 AND auto_attempt_s
 		return "", err
 	}
 	var count int64
-	var previous string
-	err = tx.QueryRow(ctx, `SELECT count(*),COALESCE((SELECT string_agg(note,chr(10) ORDER BY updated_at DESC) FROM (
- SELECT left(title,80)||' · '||COALESCE(NULLIF(trial_status,''),status)||' · '||
- COALESCE(NULLIF(trial_reason,''),auto_attempt_reason)||' '||left(inspection_summary,160) AS note,updated_at
- FROM maintenance_cases WHERE company_id=$1 AND is_evolution ORDER BY updated_at DESC,id LIMIT 3) recent),'')
-FROM maintenance_cases WHERE company_id=$1 AND category='evolution'`, s.company).Scan(&count, &previous)
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM maintenance_cases WHERE company_id=$1 AND category='evolution'`, s.company).Scan(&count)
 	if err != nil {
 		return "", err
 	}
+	rows, err := tx.Query(ctx, `SELECT left(title,80),status,COALESCE(NULLIF(trial_status,''),status),
+ COALESCE(NULLIF(trial_reason,''),auto_attempt_reason),inspection_summary
+ FROM maintenance_cases WHERE company_id=$1 AND is_evolution ORDER BY updated_at DESC,id LIMIT 3`, s.company)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var recent []string
+	for rows.Next() {
+		var title, status, displayStatus, reason, summary string
+		if err := rows.Scan(&title, &status, &displayStatus, &reason, &summary); err != nil {
+			return "", err
+		}
+		preview := []rune(evolutionOutcome(status, summary))
+		if len(preview) > 160 {
+			preview = preview[:160]
+		}
+		recent = append(recent, title+" · "+displayStatus+" · "+reason+" "+string(preview))
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	previous := strings.Join(recent, "\n")
 	areas := []string{"任务交接与恢复", "任务验收与证据", "工具调用与错误处理", "会话压缩与工作上下文", "员工进程生命周期", "指派与负责人审核"}
 	area := areas[count%int64(len(areas))]
 	description := "先读取老板指导，优先处理仍未解决的用户可见问题和长期目标。避免反复微调边缘错误码。没有对应问题时检查当前 Polis Go 后端的" + area + "。选一个可复现、影响实际使用的问题，说明触发输入和预期结果。新增独立命名的回归测试，证明基线失败而候选通过。只改相关实现，保留现有测试和权限边界。若检查后没有可证实的问题，调用 evolution_no_change 说明已检查的路径和结论。"

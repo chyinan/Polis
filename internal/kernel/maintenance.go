@@ -122,9 +122,30 @@ func (k *Kernel) ListMaintenanceCases(ctx context.Context, companyID string) ([]
 		if err != nil {
 			return nil, err
 		}
+		if c.IsEvolution {
+			c.InspectionSummary = evolutionOutcome(c.Status, c.InspectionSummary)
+		}
 		cases = append(cases, c)
 	}
 	return cases, rows.Err()
+}
+
+var inspectionParagraphBreak = regexp.MustCompile(`\n[\t\r\n\p{Zs}]*\n`)
+var inspectionApprovalPreamble = regexp.MustCompile(`^(?:批准|接收)[^。！？\n]*提交[ \t]*[a-f0-9]{7,64}\b(?s:.*?)(?:请[^。！？\n]*归档|将该提交[^。！？\n]*归档)`)
+
+func evolutionOutcome(status, summary string) string {
+	if status != "approved" {
+		return summary
+	}
+	paragraphs := inspectionParagraphBreak.Split(strings.TrimSpace(summary), 3)
+	if len(paragraphs) == 1 {
+		return summary
+	}
+	first := strings.TrimSpace(paragraphs[0])
+	if outcome := strings.TrimSpace(paragraphs[1]); outcome != "" && inspectionApprovalPreamble.MatchString(first) {
+		return outcome
+	}
+	return first
 }
 
 func validMaintenanceText(value string, limit int) bool {
