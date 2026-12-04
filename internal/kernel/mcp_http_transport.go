@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -83,8 +84,8 @@ func postMCPHTTP(ctx context.Context, endpoint string, payload any, responseID *
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil, status, fmt.Errorf("%w: http status %d", core.Denied, status)
 	}
-	ct := resp.Header.Get("Content-Type")
-	if strings.HasPrefix(ct, "text/event-stream") {
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err == nil && mediaType == "text/event-stream" {
 		msg, err := readSSEResponse(resp.Body, responseID)
 		return msg, status, err
 	}
