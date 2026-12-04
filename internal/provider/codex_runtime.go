@@ -215,6 +215,8 @@ func (s *codexSession) StartThread(ctx context.Context, options ThreadStartOptio
 	return s.startThreadWithInstructions(ctx, options, "You are one Polis product employee. Use only the registered Polis employee tools; do not use shell, web, delegation, external MCP or account tools.")
 }
 func (s *codexSession) startThreadWithInstructions(ctx context.Context, options ThreadStartOptions, instructions string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.config.TransportPolicy.StartAcknowledgement)
+	defer cancel()
 	return s.client.StartThreadWithTools(ctx, options.Effort, options.Tools, instructions)
 }
 func (s *codexSession) Turn(ctx context.Context, thread, prompt string, options codex.TurnOptions, handler ToolHandler) (TurnResult, error) {
