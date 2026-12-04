@@ -165,19 +165,17 @@ func (s *openCodeSession) read() {
 		}
 	}
 }
-func (s *openCodeSession) request(ctx context.Context, method string, params any, out any) error {
-	s.next++
-	id := s.next
+func (s *openCodeSession) write(ctx context.Context, message any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	written := make(chan error, 1)
 	go func() {
-		written <- json.NewEncoder(s.process.In).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+		written <- json.NewEncoder(s.process.In).Encode(message)
 	}()
 	select {
 	case <-ctx.Done():
-		// An interrupted write may leave a partial ACP request. Close this
+		// An interrupted write may leave a partial ACP message. Close this
 		// session's input and wait for the writer to exit before returning.
 		_ = s.process.In.Close()
 		<-written
@@ -190,6 +188,14 @@ func (s *openCodeSession) request(ctx context.Context, method string, params any
 			return err
 		}
 	}
+	return nil
+}
+func (s *openCodeSession) request(ctx context.Context, method string, params any, out any) error {
+	s.next++
+	id := s.next
+	if err := s.write(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+		return err
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -201,7 +207,7 @@ func (s *openCodeSession) request(ctx context.Context, method string, params any
 				return errors.New("OpenCode ACP disconnected")
 			}
 			if msg.Method != "" {
-				if err := s.handleAgentMessage(msg); err != nil {
+				if err := s.handleAgentMessage(ctx, msg); err != nil {
 					return err
 				}
 				continue
@@ -216,7 +222,7 @@ func (s *openCodeSession) request(ctx context.Context, method string, params any
 		}
 	}
 }
-func (s *openCodeSession) handleAgentMessage(msg acpMessage) error {
+func (s *openCodeSession) handleAgentMessage(ctx context.Context, msg acpMessage) error {
 	if msg.Method == "session/update" {
 		var p struct {
 			SessionID string
@@ -241,9 +247,7 @@ func (s *openCodeSession) handleAgentMessage(msg acpMessage) error {
 		} else {
 			reply["error"] = map[string]any{"code": -32601, "message": "unsupported client request"}
 		}
-		if err := json.NewEncoder(s.process.In).Encode(reply); err != nil {
-			return err
-		}
+		return s.write(ctx, reply)
 	}
 	return nil
 }
@@ -326,7 +330,7 @@ func (s *openCodeSession) StartThread(ctx context.Context, o ThreadStartOptions)
 			if !ok {
 				return "", errors.New("OpenCode disconnected during discovery")
 			}
-			if err := s.handleAgentMessage(msg); err != nil {
+			if err := s.handleAgentMessage(ctx, msg); err != nil {
 				return "", err
 			}
 		}
