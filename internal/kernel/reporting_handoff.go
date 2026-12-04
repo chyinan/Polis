@@ -256,12 +256,21 @@ func (k *Kernel) handleManagerSubmission(ctx context.Context, tx pgx.Tx, s Scope
 	if !specialist(t.FlowPhase) && t.FlowPhase != "plan" && t.FlowPhase != "review" {
 		return nil
 	}
-	var choice struct {
+	var choice *struct {
 		Decision     string
 		Instructions string
 	}
-	if json.Unmarshal(content, &choice) != nil || strings.TrimSpace(choice.Instructions) == "" {
-		return core.Malformed
+	if json.Unmarshal(content, &choice) != nil || choice == nil {
+		return peerToolError{Code: core.Malformed, Rejection: productDeliveryFailureRejection(
+			"invalid_supervisor_decision", "Write a JSON decision object in the workspace and run workspace_check again before submitting.",
+			"workspace", "JSON decision object", "invalid_decision_object",
+		)}
+	}
+	if strings.TrimSpace(choice.Instructions) == "" {
+		return peerToolError{Code: core.Malformed, Rejection: productDeliveryFailureRejection(
+			"missing_supervisor_instructions", "Fill in non-blank instructions in the workspace and run workspace_check again before submitting.",
+			"instructions", "non-blank instructions", "missing_or_blank_instructions",
+		)}
 	}
 	var parentID string
 	var generation int64
