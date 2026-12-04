@@ -198,6 +198,20 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 		// Keep the tool data visible when an attached instruction fills the preview.
 		preview = string(data)
 	}
+	if tool == "peer_receive" && state == "returned" && len([]rune(preview)) > 1500 {
+		// Keep message metadata ahead of the body when the preview is truncated.
+		var message struct {
+			ID                  string `json:"id"`
+			Sender              string `json:"sender"`
+			ChangesRequirements *bool  `json:"changes_requirements"`
+			Body                string `json:"body"`
+		}
+		if json.Unmarshal(fields["data"], &message) == nil && message.ChangesRequirements != nil {
+			if raw, err := json.Marshal(message); err == nil {
+				preview = string(raw)
+			}
+		}
+	}
 	if data := fields["data"]; len(data) > 0 && tool == "mcp_call" {
 		var m struct {
 			ID      string          `json:"id"`
