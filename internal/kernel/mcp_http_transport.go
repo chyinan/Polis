@@ -131,6 +131,9 @@ func readSSEResponse(r io.Reader, responseID *int) (json.RawMessage, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
+		if err == bufio.ErrTooLong {
+			return nil, core.TooLarge
+		}
 		return nil, err
 	}
 	if len(dataLines) > 0 {
