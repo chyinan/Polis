@@ -296,6 +296,10 @@ func safeStderrCategory(data []byte) string {
 }
 
 func (c *Client) send(m Message) error {
+	return c.sendWithContext(context.Background(), m)
+}
+
+func (c *Client) sendWithContext(ctx context.Context, m Message) error {
 	initializeWrite := m.Method == "initialize"
 	if initializeWrite {
 		if err := c.recordLifecycle("initialize_write_started"); err != nil {
@@ -309,7 +313,21 @@ func (c *Client) send(m Message) error {
 	if e != nil {
 		return e
 	}
-	_, e = c.process.In.Write(append(raw, '\n'))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	input := c.process.In
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		// A partial request makes the input stream unusable.
+		_ = input.Close()
+		close(closed)
+	})
+	_, e = input.Write(append(raw, '\n'))
+	if !stop() {
+		<-closed
+		return fmt.Errorf("outcome_unknown: %w", ctx.Err())
+	}
 	if e == nil && initializeWrite {
 		if lifecycleErr := c.recordLifecycle("initialize_write_completed"); lifecycleErr != nil {
 			return lifecycleErr
@@ -340,7 +358,7 @@ func (c *Client) Request(ctx context.Context, method string, params any) (json.R
 	if e != nil {
 		return nil, e
 	}
-	if e = c.send(Message{ID: id, Method: method, Params: raw}); e != nil {
+	if e = c.sendWithContext(ctx, Message{ID: id, Method: method, Params: raw}); e != nil {
 		return nil, e
 	}
 	if method == "initialize" {
