@@ -284,15 +284,15 @@ func productDeliveryCodeRejection(err error) (PeerToolRejection, core.Code) {
 	if errors.Is(err, core.Conflict) {
 		return productDeliveryRequestRejection("workspace_changed_since_validation", "the workspace or delivery identity changed; re-read and validate the current workspace.", "workspace_or_delivery_conflict"), core.Conflict
 	}
+	if errors.Is(err, core.Denied) {
+		return productDeliveryFailureRejection("task_state_disallows_delivery", "the current Task/session state does not allow final delivery.", "task_state", "working compat Task with active authorized session", "policy_denied"), core.Denied
+	}
 	if errors.As(err, &phase) {
 		reason := "artifact_publication_failed"
 		if phase.phase == "staging" {
 			reason = "artifact_staging_failed"
 		}
 		return productDeliveryFailureRejection(reason, "the delivery control-plane step failed; retry the same explicit task_submit request to recover the staged delivery.", phase.phase, "recoverable delivery transaction boundary", phase.phase+"_failure"), core.Integrity
-	}
-	if errors.Is(err, core.Denied) {
-		return productDeliveryFailureRejection("task_state_disallows_delivery", "the current Task/session state does not allow final delivery.", "task_state", "working compat Task with active authorized session", "policy_denied"), core.Denied
 	}
 	return PeerToolRejection{}, ""
 }
