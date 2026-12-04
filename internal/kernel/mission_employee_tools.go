@@ -11,10 +11,28 @@ import (
 	"polis/internal/core"
 )
 
+const instructionScope = ` FROM operator_instructions i JOIN tasks t ON t.company_id=i.company_id
+JOIN companies c ON c.id=i.company_id WHERE i.company_id=$1 AND t.id=$2 AND (i.employee_id IS NULL OR i.employee_id=$3)
+AND (i.task_id IS NULL OR i.task_id=t.id) AND (i.mission_id=t.mission_id OR (c.self_evolution AND i.task_id IS NULL))
+AND i.state='pending' `
+
 func (t EmployeeTools) callMissionTool(ctx context.Context, name, key string, raw []byte) (ToolResult, error) {
 	k, b := t.Kernel, t.Binding
 	company := b.scope.company
 	switch name {
+	case "instruction_reply":
+		var a struct{ ID, Reply string }
+		if strictArgs(raw, &a) != nil || strings.TrimSpace(a.Reply) == "" || len(a.Reply) > 4096 {
+			return ToolResult{}, core.Malformed
+		}
+		receipt, err := k.TXWrite(ctx, b.scope, &b, key, "operator.instruction.received", a, func(tx pgx.Tx) (Receipt, error) {
+			var id string
+			err := tx.QueryRow(ctx, `INSERT INTO instruction_replies(company_id,instruction_id,employee_id,session_id,reply)
+ SELECT i.company_id,i.id,$3,$5,$6 `+instructionScope+` AND i.id=$4
+ ON CONFLICT(company_id,instruction_id,employee_id) DO UPDATE SET reply=instruction_replies.reply RETURNING instruction_id`, company, b.task, b.employee, a.ID, b.session, a.Reply).Scan(&id)
+			return Receipt{ID: id, Employee: b.employee, Status: "received"}, err
+		})
+		return ToolResult{Receipt: &receipt}, err
 	case "team_list":
 		if err := strictArgs(raw, &struct{}{}); err != nil {
 			return ToolResult{}, err

@@ -200,13 +200,14 @@ type ActivityEvent struct {
 }
 
 type OperatorInstructionView struct {
-	InstructionID string  `json:"instructionId"`
-	MissionID     string  `json:"missionId"`
-	TaskID        *string `json:"taskId"`
-	EmployeeID    *string `json:"employeeId"`
-	Content       string  `json:"content"`
-	State         string  `json:"state"`
-	CreatedAt     string  `json:"createdAt"`
+	Replies       []string `json:"replies,omitempty"`
+	InstructionID string   `json:"instructionId"`
+	MissionID     string   `json:"missionId"`
+	TaskID        *string  `json:"taskId"`
+	EmployeeID    *string  `json:"employeeId"`
+	Content       string   `json:"content"`
+	State         string   `json:"state"`
+	CreatedAt     string   `json:"createdAt"`
 }
 
 type CollaborationItem struct {

@@ -34,6 +34,7 @@ func Tools() []any {
 // isolated registries below.
 func ProductEmployeeTools() []any {
 	return productTools([]peerToolDefinition{
+		{"instruction_reply", "Acknowledge an operator instruction and describe in Chinese how you will address it.", map[string]any{"id": map[string]any{"type": "string"}, "reply": map[string]any{"type": "string"}}},
 		{"team_list", "Read current company employees, roles, standby status and manager IDs.", nil},
 		{"skills_list", "List approved skills available to this employee. Pass an empty cursor for the first page.", map[string]any{"cursor": map[string]any{"type": "string"}}},
 		{"skill_load", "Load a listed skill by its revision ID and read its instructions. The result lists the skill's reference files, if any.", map[string]any{"skill_id": map[string]any{"type": "string"}}},

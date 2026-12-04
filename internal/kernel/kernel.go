@@ -59,14 +59,15 @@ type Snapshot struct {
 	FakeClaims   int64
 }
 type Kernel struct {
-	peerWaiters       peerMessageWaiters
-	pool              *pgxpool.Pool
-	lease             *pgxpool.Conn
-	leaseMu           sync.Mutex
-	incarnation       string
-	sourceIncarnation string
-	root              string
-	runtimeCASBinding *RuntimeCASBinding
+	notificationDispatch sync.Mutex
+	peerWaiters          peerMessageWaiters
+	pool                 *pgxpool.Pool
+	lease                *pgxpool.Conn
+	leaseMu              sync.Mutex
+	incarnation          string
+	sourceIncarnation    string
+	root                 string
+	runtimeCASBinding    *RuntimeCASBinding
 }
 
 // Open never migrates schema. Only in-process fake work can be recovered in R0.
@@ -127,7 +128,7 @@ func openKernel(ctx context.Context, dsn, root string, binding *RuntimeCASBindin
 	if err != nil {
 		return fail(err)
 	}
-	if schema != 25 {
+	if schema != 26 {
 		return fail(fmt.Errorf("incompatible schema: %d", schema))
 	}
 	if err = os.MkdirAll(root, 0700); err != nil {

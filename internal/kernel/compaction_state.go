@@ -20,7 +20,7 @@ func (k *Kernel) CompactionState(ctx context.Context, b Binding) (json.RawMessag
  JOIN events e ON e.company_id=c.company_id AND e.kind='work.checkpoint' AND e.payload->>'id'=c.id
  WHERE c.company_id=t.company_id AND cs.task_id=t.id ORDER BY e.company_seq DESC LIMIT 1),
  'recent_operator_instructions',COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.created_at,i.id) FROM
- (SELECT id,created_at,content,state FROM operator_instructions WHERE company_id=t.company_id AND mission_id=m.id AND (task_id IS NULL OR task_id=t.id) AND (employee_id IS NULL OR employee_id=s.employee_id) ORDER BY created_at DESC,id DESC LIMIT 4)i),'[]'::jsonb),
+ (SELECT id,created_at,content,state FROM operator_instructions WHERE company_id=t.company_id AND (mission_id=m.id OR (task_id IS NULL AND EXISTS(SELECT 1 FROM companies co WHERE co.id=t.company_id AND co.self_evolution))) AND (task_id IS NULL OR task_id=t.id) AND (employee_id IS NULL OR employee_id=s.employee_id) ORDER BY created_at DESC,id DESC LIMIT 4)i),'[]'::jsonb),
  'recent_peer_messages',COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.sequence) FROM
  (SELECT msg.id,msg.sender,msg.body,msg.delivery_state,e.company_seq AS sequence,e.payload->>'occurred_at' AS sent_at FROM messages msg JOIN events e ON e.company_id=msg.company_id AND e.kind='mission.peer.sent' AND e.payload->>'id'=msg.id
  WHERE msg.company_id=t.company_id AND msg.task_id=t.id AND msg.recipient=s.employee_id ORDER BY e.company_seq DESC LIMIT 4)p),'[]'::jsonb))

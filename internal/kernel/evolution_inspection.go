@@ -69,7 +69,7 @@ FROM maintenance_cases WHERE company_id=$1 AND category='evolution'`, s.company)
 	}
 	areas := []string{"任务交接与恢复", "任务验收与证据", "工具调用与错误处理", "会话压缩与工作上下文", "员工进程生命周期", "指派与负责人审核"}
 	area := areas[count%int64(len(areas))]
-	description := "检查当前 Polis Go 后端的" + area + "。选一个可复现、影响实际使用的问题，说明触发输入和预期结果。新增独立命名的回归测试，证明基线失败而候选通过。只改相关实现，保留现有测试和权限边界。若检查后没有可证实的问题，调用 evolution_no_change 说明已检查的路径和结论。"
+	description := "先读取老板指导，优先处理仍未解决的用户可见问题和长期目标。避免反复微调边缘错误码。没有对应问题时检查当前 Polis Go 后端的" + area + "。选一个可复现、影响实际使用的问题，说明触发输入和预期结果。新增独立命名的回归测试，证明基线失败而候选通过。只改相关实现，保留现有测试和权限边界。若检查后没有可证实的问题，调用 evolution_no_change 说明已检查的路径和结论。"
 	if previous != "" {
 		description += "\n近期检查记录\n" + previous
 	}

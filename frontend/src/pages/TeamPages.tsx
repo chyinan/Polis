@@ -96,7 +96,7 @@ function EmployeeInstructions({api, companyId, employee, overview}: PageProps & 
     <p>{outcome || employeeStatusLabel(employee.status.primary, employee.sessionState)}{task && ` · 任务${TASK_STATE_LABEL[task.state]}`}</p>
     {employee.recentTools?.length ? <p className={styles.toolHistory}>最近调用 · {employee.recentTools.join(' → ')}</p> : null}
     {active && <form onSubmit={async e=>{e.preventDefault(); if(!text.trim())return;try{await send.mutateAsync({missionId:overview.mission.missionId,employeeId:employee.employeeId,taskId:null,content:text.trim(),requestId:crypto.randomUUID()});setText('')}catch{/* shown below */}}}><label className={shared.formLabel}>给{employee.displayName}的指令<textarea className={shared.formField} maxLength={4096} value={text} onChange={e=>setText(e.target.value)} /></label><button type="submit" className={shared.commandButton} disabled={send.isPending || !text.trim()}>发送指令</button>{send.isError && <p role="alert">{send.error.message}</p>}</form>}
-    {history.data?.filter(i=>i.employeeId===employee.employeeId && i.missionId===overview.mission.missionId).slice(0,5).map(i=><p key={i.instructionId} className={styles.toolHistory}>{i.content} · {i.state === 'pending' ? '已提交' : i.state === 'applied' ? '已执行' : '已拒绝'}</p>)}
+    {history.data?.filter(i=>i.employeeId===employee.employeeId && i.missionId===overview.mission.missionId).slice(0,5).map(i=><p key={i.instructionId} className={styles.toolHistory}>{i.content} · {i.replies?.length ? i.replies.join(' · ') : i.state === 'pending' ? '已提交' : i.state === 'applied' ? '已执行' : '已拒绝'}</p>)}
   </section>;
 }
 

@@ -16,6 +16,7 @@ func (s *Service) RunMaintenanceDispatcher(ctx context.Context) {
 	// Source trials can take minutes. Keep normal employee handoffs moving
 	// independently and join both loops when the server stops.
 	var reporting sync.WaitGroup
+	reporting.Go(func() { s.runtime.RunNotificationDelivery(ctx) })
 	if workers, ok := s.worker.(*RealProviderWorkerAdapter); ok {
 		reporting.Go(func() { s.runPublisher(ctx) })
 		reporting.Go(func() { runDispatchLoop(ctx, "employee handoffs", workers.dispatchReportingWork) })

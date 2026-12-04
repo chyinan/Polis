@@ -23,7 +23,7 @@ import (
 )
 
 // The installed controller owns selection. Child versions never run migrations.
-const incorporated = "f6032a7a778dc10b77870d865c0e4176b2b3efd5"
+const incorporated = "4567fe3fdc4af2384aaf36730f96929e2a91df7d"
 
 var revisionID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 

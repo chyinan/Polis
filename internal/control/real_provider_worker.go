@@ -401,7 +401,7 @@ func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker 
 		ctx, cancel = context.WithTimeout(ctx, profile.TransportPolicy.TotalTurnDeadline)
 		defer cancel()
 	}
-	prompt = worker.assignmentPrompt(prompt)
+	prompt = worker.assignmentPrompt(prompt) + "\nRead operator_instructions attached to tool results. Before submitting, acknowledge each with instruction_reply (id and substantive Chinese reply), and incorporate relevant guidance in the plan or work."
 	turnOptions := codexTurnOptions(profile)
 	turnOptions.CompactionState = func(ctx context.Context) (json.RawMessage, error) {
 		return a.kernel.CompactionState(ctx, worker.binding)

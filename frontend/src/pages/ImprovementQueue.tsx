@@ -37,6 +37,28 @@ function caseStatus(item: MaintenanceCase): StatusBadgeProps {
   }
 }
 
+function DailyResults({cases, select}: {cases: readonly MaintenanceCase[]; select: (id: string) => void}) {
+  const day = new Date().toDateString();
+  const results = cases.filter(item => item.updatedAt && new Date(item.updatedAt).toDateString() === day &&
+    (item.trialStatus === 'promoted' || item.trialStatus === 'failed' || item.status === 'failed' || item.status === 'no_change'));
+  if (!results.length) return null;
+  const adopted = results.filter(item => item.trialStatus === 'promoted').length;
+  const failed = results.filter(item => item.trialStatus === 'failed' || item.status === 'failed').length;
+  function entry(item: MaintenanceCase) {
+    const paragraphs = (item.inspectionSummary ?? '').split(/\n\s*\n/);
+    const note = /^(批准|接收)/.test(paragraphs[0]) && paragraphs.length > 1 ? paragraphs[1] : paragraphs[0];
+    const reason = evolutionReasons[item.trialReason || note];
+    return <article key={item.id}>
+      <button type="button" className={styles.subject} onClick={() => select(item.id)}>{item.title} · {caseStatus(item).label} · {item.evidence.candidateCommit.slice(0,8)}</button>
+      <p className={styles.description}>{item.trialStatus==='failed' ? reason || '隔离试跑失败' : evolutionReasons[note] || note || reason}</p>
+    </article>;
+  }
+  return <Panel title="今日改进" meta={`已采纳 ${adopted} 项 · 失败 ${failed} 项`}>
+    {results.slice(0,2).map(entry)}
+    {results.length > 2 && <details><summary>查看其余 {results.length-2} 项</summary>{results.slice(2).map(entry)}</details>}
+  </Panel>;
+}
+
 export function EvolutionProgress({api, companyId}: PageProps) {
   const queue = useQuery({queryKey: queueKey({api, companyId}), queryFn: () => api.listMaintenanceCases({companyId}), refetchInterval: 15_000});
   const items = queue.data?.cases.slice(0, 3) ?? [];
@@ -98,6 +120,7 @@ export function ImprovementQueue({api, companyId}: PageProps) {
   const visible = showAll ? cases : cases.filter((item, index) => index < 5 || item.id === selectedId);
   return <div className={shared.viewStack}>
     {queue.isError && <ErrorState message={queue.error.message} title="改进记录更新失败" />}
+    <DailyResults cases={cases} select={select} />
     {queue.data.groupRuntime && <span className={shared.formHint}>集团自动升级 · 正在运行 {queue.data.groupRuntime.slice(0,8)}</span>}
     {queue.data.githubStatus && <span className={shared.formHint}>GitHub · {queue.data.githubStatus}</span>}
     {evolution && <EvolutionPanel api={api} companyId={companyId} queue={queue.data} state={evolution} select={select} />}

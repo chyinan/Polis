@@ -73,17 +73,21 @@ func (t EmployeeTools) Call(ctx context.Context, name, callID string, raw []byte
 		}
 		return ToolResult{Data: budget, Error: "OUTCOME_UNKNOWN", Detail: budgetErr.Error()}
 	}
-	result := t.executeTool(ctx, name, key, raw)
-	if t.ProductSurface && !t.ReadOnly && result.Error == "" {
-		var notes []byte
+	var notes []byte
+	if t.ProductSurface && !t.ReadOnly && name != "instruction_reply" {
 		err := t.Kernel.pool.QueryRow(ctx, `SELECT json_agg(n ORDER BY n.created_at,n.id) FROM (
-SELECT i.id,i.content,i.created_at FROM operator_instructions i JOIN tasks t ON t.company_id=i.company_id AND t.mission_id=i.mission_id
-WHERE i.company_id=$1 AND t.id=$2 AND i.employee_id=$3 AND (i.task_id IS NULL OR i.task_id=t.id) AND i.state='pending'
-ORDER BY i.created_at DESC,i.id DESC LIMIT 4) n`, t.Binding.scope.company, t.Binding.task, t.Binding.employee).Scan(&notes)
-		if err == nil {
-			result.OperatorInstructions = notes
+SELECT i.id,i.content,i.created_at `+instructionScope+`
+AND NOT EXISTS(SELECT 1 FROM instruction_replies r WHERE r.company_id=i.company_id AND r.instruction_id=i.id AND r.employee_id=$3)
+ORDER BY i.created_at,i.id LIMIT 4) n`, t.Binding.scope.company, t.Binding.task, t.Binding.employee).Scan(&notes)
+		if err != nil {
+			return ToolResult{Error: "INBOX_UNAVAILABLE"}
+		}
+		if len(notes) > 0 && (name == "task_submit" || name == "repository_verify" || name == "evolution_no_change") {
+			return ToolResult{Error: "INSTRUCTION_PENDING", Detail: "Review and reply with instruction_reply before submitting.", OperatorInstructions: notes}
 		}
 	}
+	result := t.executeTool(ctx, name, key, raw)
+	result.OperatorInstructions = notes
 	if t.ProductSurface && !t.ReadOnly && name != "peer_receive" && result.Error != "PEER_CHANGE_PENDING" {
 		// An inbox failure must preserve the outcome of the primary action.
 		message, err := t.inlinePeerMessage(ctx, key+"-inbox")
@@ -131,7 +135,7 @@ func (t EmployeeTools) call(ctx context.Context, name, key string, raw []byte) (
 		return ToolResult{Error: "MAINTENANCE_CHECK_REQUIRED", Detail: "Use repository_verify to submit a tested source candidate."}, nil
 	}
 	switch name {
-	case "team_list", "skills_list", "skill_load", "skill_reference", "mcp_list", "mcp_describe", "mcp_call", "peer_send", "peer_receive":
+	case "instruction_reply", "team_list", "skills_list", "skill_load", "skill_reference", "mcp_list", "mcp_describe", "mcp_call", "peer_send", "peer_receive":
 		if !t.ProductSurface || t.ReadOnly {
 			return ToolResult{}, core.Denied
 		}

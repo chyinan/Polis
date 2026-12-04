@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,9 +21,36 @@ import (
 	"polis/internal/core"
 )
 
+func (k *Kernel) RunNotificationDelivery(ctx context.Context) {
+	tick := time.NewTicker(20 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		rows, err := k.pool.Query(ctx, `SELECT DISTINCT n.company_id FROM notification_intents n JOIN notification_routes r ON r.company_id=n.company_id AND r.enabled JOIN companies c ON c.id=n.company_id AND c.state='active' WHERE n.state='pending' AND n.digest_id IS NULL`)
+		if err != nil {
+			continue
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			continue
+		}
+		for _, id := range ids {
+			if _, err = k.TXDispatchPendingNotifications(ctx, Scope{id}, "", 1); err != nil && ctx.Err() == nil {
+				slog.Warn("notification dispatch pending", "company", id)
+			}
+		}
+	}
+}
+
 func notificationEventKind(kind string) string {
 	switch {
-	case kind == "mission.cancel", kind == "operator.instruction.created":
+	case kind == "artifact.stage":
+		return ""
+	case kind == "mission.succeeded", kind == "maintenance.trial.promoted", kind == "maintenance.trial.failed", kind == "mission.cancel", kind == "operator.instruction.created":
 		return kind
 	case strings.Contains(kind, "provider") && (strings.Contains(kind, "failed") || strings.Contains(kind, "inconclusive")):
 		return kind
@@ -43,6 +71,19 @@ func appendNotificationIntent(ctx context.Context, tx pgx.Tx, s Scope, kind stri
 	}
 	if subjectID == "" {
 		subjectID = kind
+	}
+	labels := map[string]string{"mission.cancel": "使命取消", "mission.succeeded": "使命完成", "maintenance.trial.promoted": "新版通过隔离试跑并采纳", "maintenance.trial.failed": "版本试跑失败", "operator.instruction.created": "已记录团队指令"}
+	label := labels[kind]
+	if strings.HasPrefix(kind, "provider.") {
+		label = "员工会话异常"
+	}
+	if label != "" && object != nil {
+		var title string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT title FROM missions WHERE company_id=$1 AND id=$2),(SELECT title FROM maintenance_cases WHERE company_id=$1 AND id=$2),'')`, s.company, subjectID).Scan(&title); err != nil {
+			return err
+		}
+		object["content"] = strings.TrimSpace("Polis · " + s.company + " · " + label + " " + title)
+		payload, _ = json.Marshal(object)
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO notification_intents(company_id,id,event_kind,subject_id,payload,state) VALUES($1,$2,$3,$4,$5,'pending')`, s.company, newID(), kind, subjectID, payload)
 	return err
@@ -224,6 +265,8 @@ type pendingNotificationIntent struct {
 }
 
 func (k *Kernel) TXDispatchPendingNotifications(ctx context.Context, s Scope, adapter string, limit int) (NotificationDispatchReceipt, error) {
+	k.notificationDispatch.Lock()
+	defer k.notificationDispatch.Unlock()
 	if adapter != "" && adapter != "local" && adapter != "webhook" && adapter != "qq_official" {
 		return NotificationDispatchReceipt{}, core.Malformed
 	}
@@ -279,7 +322,7 @@ func (k *Kernel) TXDispatchPendingNotifications(ctx context.Context, s Scope, ad
 }
 
 func (k *Kernel) listPendingNotificationIntents(ctx context.Context, companyID string, limit int) ([]pendingNotificationIntent, error) {
-	rows, err := k.pool.Query(ctx, `SELECT id,event_kind,payload FROM notification_intents WHERE company_id=$1 AND state='pending' ORDER BY created_at,id LIMIT $2`, companyID, limit)
+	rows, err := k.pool.Query(ctx, `SELECT id,event_kind,payload FROM notification_intents WHERE company_id=$1 AND state='pending' AND digest_id IS NULL ORDER BY created_at,id LIMIT $2`, companyID, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -107,7 +107,7 @@ func (w *providerWorker) assignmentPrompt(prompt string) string {
 		prompt = strings.Replace(prompt, "assigned direct supervisor", "independent specialist", 1)
 		prompt += " Use team_list. Send your concrete findings or questions in Chinese to the other participating specialist with peer_send, read their response with peer_receive, and address it in your verdict. Limit waiting to two polls. Your decision is advisory to the manager."
 	} else if phase == "review" {
-		prompt += " Read the specialist decisions. If any says revise you must return the patch with the concrete requested corrections. Write your decision in Chinese."
+		prompt += " Read the specialist decisions. If any says revise you must return the patch with the concrete requested corrections. Start instructions with two plain Chinese sentences describing the user-visible symptom and what now works, or why it failed. Put technical evidence in a separate paragraph."
 	}
 	if note != "" {
 		prompt += "\n" + note

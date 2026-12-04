@@ -64,8 +64,8 @@ func (s *PostgresReadStore) ensureSchema(ctx context.Context) error {
 	if err := s.pool.QueryRow(ctx, "SELECT COALESCE(max(version_id),0) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
 		return err
 	}
-	if version != 25 {
-		return fmt.Errorf("workbench read store requires schema 25, got %d", version)
+	if version != 26 {
+		return fmt.Errorf("workbench read store requires schema 26, got %d", version)
 	}
 	return nil
 }
@@ -222,8 +222,8 @@ func (s *PostgresReadStore) ListOperatorInstructions(ctx context.Context, compan
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT id,mission_id,task_id,employee_id,content,state,created_at
-FROM operator_instructions WHERE company_id=$1 ORDER BY created_at DESC,id DESC`, companyID)
+	rows, err := tx.Query(ctx, `SELECT id,mission_id,task_id,employee_id,content,state,created_at,ARRAY(SELECT e.display_name||' · '||r.reply FROM instruction_replies r JOIN employees e ON e.company_id=r.company_id AND e.id=r.employee_id WHERE r.company_id=i.company_id AND r.instruction_id=i.id ORDER BY r.received_at)
+FROM operator_instructions i WHERE company_id=$1 ORDER BY created_at DESC,id DESC`, companyID)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +233,7 @@ FROM operator_instructions WHERE company_id=$1 ORDER BY created_at DESC,id DESC`
 		var item OperatorInstructionView
 		var taskID, employeeID *string
 		var createdAt time.Time
-		if err = rows.Scan(&item.InstructionID, &item.MissionID, &taskID, &employeeID, &item.Content, &item.State, &createdAt); err != nil {
+		if err = rows.Scan(&item.InstructionID, &item.MissionID, &taskID, &employeeID, &item.Content, &item.State, &createdAt, &item.Replies); err != nil {
 			return nil, err
 		}
 		item.TaskID = taskID
@@ -464,7 +464,7 @@ func (s *PostgresReadStore) ListNotifications(ctx context.Context, companyID str
 	if err = routes.Err(); err != nil {
 		return NotificationsView{}, err
 	}
-	if err = tx.QueryRow(ctx, `SELECT count(*) FROM notification_intents WHERE company_id=$1 AND state='pending'`, companyID).Scan(&view.PendingIntentCount); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM notification_intents WHERE company_id=$1 AND state='pending' AND digest_id IS NULL`, companyID).Scan(&view.PendingIntentCount); err != nil {
 		return NotificationsView{}, err
 	}
 	deliveries, err := tx.Query(ctx, `SELECT id,intent_id,adapter,state,error_code,created_at FROM notification_deliveries WHERE company_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`, companyID)
@@ -805,6 +805,36 @@ LIMIT 1`, companyID).Scan(&mission.ID, &mission.Title, &mission.Goal, &mission.S
 	if workspaceRoot != "" {
 		description = "workspace root configured: " + workspaceRoot
 	}
+	verified := 0
+	for _, t := range tasks {
+		if t.Kind != "compat" || t.State == "cancelled" {
+			continue
+		}
+		state := "upcoming"
+		switch t.State {
+		case "completed":
+			state = "verified"
+			verified++
+		case "blocked":
+			state = "blocked"
+		case "working", "candidate":
+			state = "current"
+		}
+		owner := t.Owner
+		for _, person := range employeeViews {
+			if person.EmployeeID == t.Owner {
+				owner = person.DisplayName
+				break
+			}
+		}
+		label := reportingTaskTitle(t.FlowPhase, "完成任务") + " · " + owner
+		missionView.Milestones = append(missionView.Milestones, Milestone{ID: t.ID, Label: label, State: state})
+		if state == "current" {
+			missionView.NextMilestone = label
+		}
+	}
+	missionView.VerifiedMilestones = fmt.Sprint(verified)
+	missionView.MilestoneTotal = fmt.Sprint(len(missionView.Milestones))
 	return CompanyOverviewView{Meta: meta, Company: CompanyView{CompanyID: companyID, Name: firstNonEmpty(companyName, companyID), Description: description}, Mission: missionView, Team: team, Employees: employeeViews, Tasks: taskViews, Obligations: obligationViews, Artifacts: artifactViews, Checkpoints: checkpointViews, Resources: resources, Attention: attention, RecentActivity: recentActivity}, nil
 }
 
@@ -812,7 +842,7 @@ func readTasks(ctx context.Context, tx pgx.Tx, companyID, missionID string) ([]t
 	if missionID == "unavailable" {
 		return []taskRow{}, nil
 	}
-	rows, err := tx.Query(ctx, "SELECT id,mission_id,owner,kind,state,generation,flow_phase FROM tasks WHERE company_id=$1 AND mission_id=$2 ORDER BY id", companyID, missionID)
+	rows, err := tx.Query(ctx, "SELECT id,mission_id,owner,kind,state,generation,flow_phase FROM tasks WHERE company_id=$1 AND mission_id=$2 ORDER BY CASE flow_phase WHEN 'plan' THEN 0 WHEN 'impact' THEN 2 WHEN 'acceptance' THEN 3 WHEN 'review' THEN 4 ELSE 1 END,generation,id", companyID, missionID)
 	if err != nil {
 		return nil, err
 	}

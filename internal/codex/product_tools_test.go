@@ -10,7 +10,7 @@ import (
 func TestProductEmployeeToolsExposeGenericAuthorizedTaskSemantics(t *testing.T) {
 	tools := ProductEmployeeTools()
 	want := []string{
-		"polis_team_list", "polis_skills_list", "polis_skill_load", "polis_skill_reference", "polis_mcp_list", "polis_mcp_describe", "polis_mcp_call", "polis_peer_send", "polis_peer_receive",
+		"polis_instruction_reply", "polis_team_list", "polis_skills_list", "polis_skill_load", "polis_skill_reference", "polis_mcp_list", "polis_mcp_describe", "polis_mcp_call", "polis_peer_send", "polis_peer_receive",
 		"polis_work_current",
 		"polis_context_read",
 		"polis_workspace_read",

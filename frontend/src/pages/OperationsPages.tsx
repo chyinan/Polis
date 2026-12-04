@@ -106,7 +106,7 @@ export function MissionPage({api, companyId}: PageProps) {
     </section>}
     <Tabs active={tab} onChange={setTab} tabs={isEvolutionCompany ? [{id: 'improvements', label: '改进需求'}, ...MISSION_TABS] : MISSION_TABS} />
     {tab === 'improvements' ? <ImprovementQueue api={api} companyId={companyId} />
-      : tab === 'overview' ? <MissionOverview overview={overview} /> : <MissionSubpage overview={overview} tab={tab} />}
+      : tab === 'overview' ? <MissionOverview overview={overview} /> : tab === 'guidance' ? null : <MissionSubpage overview={overview} tab={tab} />}
     {configured && tab !== 'improvements' ? <InstructionPanel api={api} companyId={companyId} overview={overview} /> : null}
   </div>;
 }
@@ -114,7 +114,8 @@ export function MissionPage({api, companyId}: PageProps) {
 function MissionOverview({overview}: Readonly<{overview: CompanyOverviewView}>) {
   const {mission} = overview;
   const revision = mission.currentContractRevision;
-  const criteria = mission.acceptanceContract?.required_text ?? [];
+  const sourceCheck = mission.acceptanceContract?.required_text.includes('Maintenance check recorded');
+  const criteria = sourceCheck ? ['候选源码通过项目测试', '直属负责人审核提交与验证证据', '自动采纳前通过隔离试跑'] : mission.acceptanceContract?.required_text ?? [];
   const next = knownText(mission.nextMilestone);
   return <div className={styles.twoColumn}>
     <Panel meta={`${mission.verifiedMilestones}/${mission.milestoneTotal} 已验证`} title="里程碑">
@@ -130,7 +131,7 @@ function MissionOverview({overview}: Readonly<{overview: CompanyOverviewView}>) 
         {criteria.map(item => <li key={item}><BadgeCheck aria-hidden="true" size={15} /><span>{item}</span></li>)}
       </ul>}
       <div className={shared.detailRows}>
-        <Row label="合同">{revision === null ? '未提交' : `第 ${revision.revision} 版 · ${labelDisplayValue(revision.state)}`}</Row>
+        <Row label="合同">{sourceCheck ? '源码验证与内部评审' : revision === null ? '未提交' : `第 ${revision.revision} 版 · ${labelDisplayValue(revision.state)}`}</Row>
         {next === null ? null : <Row label="下一步">{next}</Row>}
       </div>
       <TechnicalDetails>
@@ -196,7 +197,7 @@ function InstructionPanel({api, companyId, overview}: Readonly<PageProps & {over
               <time dateTime={instruction.createdAt}>{formatEventTime(instruction.createdAt)}</time>
             </div>
             <p className={styles.instructionBody}>{instruction.content}</p>
-            <StatusBadge compact label={state.label} tone={state.tone} />
+            {instruction.replies?.length ? <><StatusBadge compact label={`${instruction.replies.length} 人已回复`} tone="success" />{instruction.replies.map(reply => <p className={styles.instructionBody} key={reply}>{reply}</p>)}</> : <StatusBadge compact label={state.label} tone={state.tone} />}
           </li>;
         })}
       </ol>}

@@ -296,6 +296,7 @@ export function useOperatorInstructions(api: WorkbenchApi, companyId: string) {
   return useQuery({
     queryKey: ['workbench', api.mode, 'operator-instructions', companyId],
     queryFn: () => api.listOperatorInstructions({companyId}),
+    refetchInterval: api.mode === 'real' ? 10_000 : false,
     staleTime: 5_000,
   });
 }
@@ -347,6 +348,7 @@ export function useNotifications(api: WorkbenchApi, companyId: string) {
   return useQuery({
     queryKey: ['workbench', api.mode, 'notifications', companyId],
     queryFn: () => api.listNotifications({companyId}),
+    refetchInterval: api.mode === 'real' ? 10_000 : false,
     staleTime: 5_000,
   });
 }

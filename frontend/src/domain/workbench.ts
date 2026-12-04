@@ -80,6 +80,7 @@ export type EmployeeModelCatalog = Readonly<{
 export type OperatorInstructionState = 'pending' | 'applied' | 'rejected';
 
 export type OperatorInstructionView = Readonly<{
+ replies?: readonly string[];
   instructionId: string;
   missionId: string;
   taskId: string | null;
