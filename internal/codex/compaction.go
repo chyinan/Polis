@@ -286,6 +286,21 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 						message.Body = body
 						raw, _ := json.Marshal(ordered)
 						preview = string(raw)
+					} else if bodyRunes := []rune(body); len(bodyRunes) > 1500 && len([]rune(string(m.Result))) > 1500 {
+						// Leave room for the result after the peer metadata and a body excerpt.
+						if message.ChangesRequirements == nil {
+							changesRequirements := false
+							message.ChangesRequirements = &changesRequirements
+						}
+						message.Body = string(bodyRunes[:100]) + "…"
+						raw, _ := json.Marshal(struct {
+							ID          string          `json:"id"`
+							Outcome     string          `json:"outcome"`
+							Code        string          `json:"code"`
+							PeerMessage any             `json:"peer_message"`
+							Result      json.RawMessage `json:"resultJson"`
+						}{m.ID, m.Outcome, m.Code, &message, m.Result})
+						preview = string(raw)
 					}
 				}
 			}
