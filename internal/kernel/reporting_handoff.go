@@ -329,7 +329,7 @@ func (k *Kernel) handleManagerSubmission(ctx context.Context, tx pgx.Tx, s Scope
 				return err
 			}
 			if blocked {
-				return core.Denied
+				return productDeliveryDenied("specialist_approval_required", "Review the specialist conclusions. Wait for any pending reviews. If a specialist requests revise, set decision to revise, write concrete changes in instructions, run workspace_check again, and submit with task_submit.", "decision", "completed specialist approvals", "specialist_approval_missing")
 			}
 			if err := requirePatchDelivery(ctx, tx, s, t, commit, patch); err != nil {
 				return err
