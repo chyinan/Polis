@@ -198,6 +198,25 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 		// Keep the tool data visible when an attached instruction fills the preview.
 		preview = string(data)
 	}
+	if data, peer := fields["data"], fields["peer_message"]; tool == "workspace_check" &&
+		len(data) > 0 && len(peer) > 0 && (len(fields["operator_instructions"]) > 0 || len([]rune(preview)) > 1500) {
+		// Keep the validation report and peer change metadata ahead of the body.
+		var message struct {
+			ID                  string `json:"id"`
+			Sender              string `json:"sender"`
+			ChangesRequirements bool   `json:"changes_requirements"`
+			Body                string `json:"body"`
+		}
+		if json.Unmarshal(peer, &message) == nil && message.ChangesRequirements {
+			ordered := struct {
+				Data        json.RawMessage `json:"data"`
+				PeerMessage any             `json:"peer_message"`
+			}{data, message}
+			if raw, err := json.Marshal(ordered); err == nil {
+				preview = string(raw)
+			}
+		}
+	}
 	if tool == "peer_receive" && state == "returned" && len([]rune(preview)) > 1500 {
 		// Keep message metadata ahead of the body when the preview is truncated.
 		var message struct {
