@@ -1201,13 +1201,11 @@ func employeeViews(rows []employeeRow, tasks []taskRow, obligations []Obligation
 			if task.Owner != row.ID || task.State == "completed" || task.State == "cancelled" {
 				continue
 			}
-			isBoundTask := hasBoundTask && task.ID == row.SessionTask
-			if currentTask == nil || isBoundTask {
-				currentTask = &EntityRef{Kind: "task", ID: task.ID, Label: reportingTaskTitle(task.FlowPhase, task.ID)}
+			if hasBoundTask && task.ID != row.SessionTask {
+				continue
 			}
-			if !hasBoundTask || isBoundTask {
-				break
-			}
+			currentTask = &EntityRef{Kind: "task", ID: task.ID, Label: reportingTaskTitle(task.FlowPhase, task.ID)}
+			break
 		}
 		openCount := int64(0)
 		for _, obligation := range obligations {
