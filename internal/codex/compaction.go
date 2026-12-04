@@ -4,6 +4,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -312,7 +313,7 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 		if opts.CompactionState != nil {
 			var err error
 			snapshot, err = opts.CompactionState(ctx)
-			if err != nil || len(snapshot) == 0 || !json.Valid(snapshot) {
+			if err != nil || len(snapshot) == 0 || !json.Valid(snapshot) || string(bytes.TrimSpace(snapshot)) == "null" {
 				snapshot = json.RawMessage(`{"status":"snapshot unavailable; retry work_current"}`)
 			} else {
 				snapshotAvailable = true
