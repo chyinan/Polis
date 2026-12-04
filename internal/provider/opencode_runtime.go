@@ -66,6 +66,11 @@ func (r *OpenCodeRuntime) Readiness(ctx context.Context) error {
 	if info, err := os.Stat(r.binary); err != nil || !info.Mode().IsRegular() {
 		return errors.New("OpenCode executable is unavailable")
 	}
+	if runtime.GOOS == "linux" {
+		if _, err := exec.LookPath(r.binary); err != nil {
+			return fmt.Errorf("OpenCode executable is unavailable: %w", err)
+		}
+	}
 	if !strings.Contains(r.profile.Model, "/") || strings.TrimSpace(r.profile.Effort) == "" || r.profile.ToolCallLimit < 0 {
 		return errors.New("OpenCode requires provider/model and an effort or default")
 	}
