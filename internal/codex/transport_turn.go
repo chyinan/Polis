@@ -308,7 +308,7 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 			if e != nil {
 				return result, e
 			}
-			if e = c.send(Message{ID: m.ID, Result: body}); e != nil {
+			if e = c.sendWithContext(totalCtx, Message{ID: m.ID, Result: body}); e != nil {
 				return result, e
 			}
 			// Local work (in particular a repository check) can run longer
