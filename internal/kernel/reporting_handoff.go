@@ -391,7 +391,10 @@ FROM events WHERE company_id=$1 AND kind='task.handoff.revise' AND payload->>'so
 				}
 			}
 		default:
-			return core.Malformed
+			return peerToolError{Code: core.Malformed, Rejection: productDeliveryFailureRejection(
+				"invalid_review_decision", "Set decision to approve or revise in the workspace, run workspace_check again, and submit with task_submit.",
+				"decision", "approve or revise", "unsupported_decision",
+			)}
 		}
 	}
 	if err != nil {
