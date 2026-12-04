@@ -213,24 +213,49 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 		}
 	}
 	if data := fields["data"]; len(data) > 0 && tool == "mcp_call" {
-		// Keep the delivered message visible before potentially large MCP output.
-		var m struct {
-			PeerMessage json.RawMessage `json:"peer_message,omitempty"`
-			ID          string          `json:"id"`
-			Outcome     string          `json:"outcome"`
-			Result      json.RawMessage `json:"resultJson"`
-			Code        string          `json:"code"`
-			Error       json.RawMessage `json:"errorJson,omitempty"`
+		type mcpReceipt struct {
+			ID      string          `json:"id"`
+			Outcome string          `json:"outcome"`
+			Result  json.RawMessage `json:"resultJson"`
+			Code    string          `json:"code"`
+			Error   json.RawMessage `json:"errorJson,omitempty"`
 		}
+		var m mcpReceipt
 		if json.Unmarshal(data, &m) == nil {
 			receipt.ID = m.ID
 			switch m.Outcome {
 			case "denied", "failed", "timeout":
 				state = "returned an error"
 			}
-			m.PeerMessage = fields["peer_message"]
-			raw, _ := json.Marshal(m)
+			peer := fields["peer_message"]
+			raw, _ := json.Marshal(struct {
+				PeerMessage json.RawMessage `json:"peer_message,omitempty"`
+				mcpReceipt
+			}{peer, m})
 			preview = string(raw)
+			if len(peer) > 0 && len([]rune(preview)) > 1500 {
+				// Fit the receipt and message metadata before the body when possible.
+				var message struct {
+					ID                  string `json:"id"`
+					Sender              string `json:"sender"`
+					ChangesRequirements *bool  `json:"changes_requirements,omitempty"`
+					Body                string `json:"body,omitempty"`
+				}
+				if json.Unmarshal(peer, &message) == nil && message.Body != "" {
+					body := message.Body
+					message.Body = ""
+					ordered := struct {
+						mcpReceipt
+						PeerMessage any `json:"peer_message"`
+					}{m, &message}
+					metadata, _ := json.Marshal(ordered)
+					if len([]rune(string(metadata)))+len(`,"body":"`) <= 1500 {
+						message.Body = body
+						raw, _ := json.Marshal(ordered)
+						preview = string(raw)
+					}
+				}
+			}
 		}
 	}
 	if r.pending && state == "returned" && (tool == "work_current" || !r.synchronous) {
