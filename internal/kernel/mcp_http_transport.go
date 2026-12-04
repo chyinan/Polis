@@ -55,52 +55,84 @@ func isLocalMCPHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func postMCPHTTP(ctx context.Context, endpoint string, payload any, responseID *int) (json.RawMessage, int, error) {
-	u, err := validateMCPHTTPEndpoint(endpoint)
+const mcpHTTPSessionHeader = "Mcp-Session-Id"
+
+type mcpHTTPOperation struct {
+	endpoint string
+	session  mcpHTTPSession
+}
+
+type mcpHTTPSession struct {
+	id     string
+	issuer string
+}
+
+func (op *mcpHTTPOperation) post(ctx context.Context, payload any, responseID *int) (json.RawMessage, mcpHTTPSession, error) {
+	u, err := validateMCPHTTPEndpoint(op.endpoint)
 	if err != nil {
-		return nil, 0, err
+		return nil, mcpHTTPSession{}, err
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, 0, err
+		return nil, mcpHTTPSession{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
-		return nil, 0, err
+		return nil, mcpHTTPSession{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	client := &http.Client{Timeout: 0} // context controls timeout
+	client := &http.Client{} // context controls timeout
+	if op.session.id != "" {
+		if req.URL.String() == op.session.issuer {
+			req.Header.Set(mcpHTTPSessionHeader, op.session.id)
+		}
+		client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if next.URL.String() == op.session.issuer {
+				next.Header.Set(mcpHTTPSessionHeader, op.session.id)
+			} else {
+				next.Header.Del(mcpHTTPSessionHeader)
+			}
+			return nil
+		}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, mcpHTTPSession{}, err
 	}
 	defer resp.Body.Close()
 	status := resp.StatusCode
 	if status == http.StatusAccepted || status == http.StatusNoContent {
-		return nil, status, nil
+		return nil, mcpHTTPSession{}, nil
 	}
 	if status < 200 || status >= 300 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, status, fmt.Errorf("%w: http status %d", core.Denied, status)
+		return nil, mcpHTTPSession{}, fmt.Errorf("%w: http status %d", core.Denied, status)
+	}
+	session := mcpHTTPSession{
+		id:     resp.Header.Get(mcpHTTPSessionHeader),
+		issuer: resp.Request.URL.String(),
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err == nil && mediaType == "text/event-stream" {
 		msg, err := readSSEResponse(resp.Body, responseID)
-		return msg, status, err
+		return msg, session, err
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, mcpHTTPMaxBody+1))
 	if err != nil {
-		return nil, status, err
+		return nil, mcpHTTPSession{}, err
 	}
 	if len(data) > mcpHTTPMaxBody {
-		return nil, status, core.TooLarge
+		return nil, mcpHTTPSession{}, core.TooLarge
 	}
 	data = bytes.TrimSpace(data)
 	if len(data) == 0 {
-		return nil, status, nil
+		return nil, mcpHTTPSession{}, nil
 	}
-	return json.RawMessage(data), status, nil
+	return json.RawMessage(data), session, nil
 }
 
 func readSSEResponse(r io.Reader, responseID *int) (json.RawMessage, error) {
@@ -171,8 +203,8 @@ func (e *mcpHTTPRPCError) Unwrap() error {
 	return core.Denied
 }
 
-func httpRoundTrip(ctx context.Context, endpoint string, id int, method string, params any) (json.RawMessage, error) {
-	body, _, err := postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}, &id)
+func (op *mcpHTTPOperation) roundTrip(ctx context.Context, id int, method string, params any) (json.RawMessage, error) {
+	body, session, err := op.post(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}, &id)
 	if err != nil {
 		return nil, err
 	}
@@ -203,6 +235,9 @@ func httpRoundTrip(ctx context.Context, endpoint string, id int, method string, 
 	if !hasResult {
 		return nil, core.Malformed
 	}
+	if method == "initialize" {
+		op.session = session
+	}
 	return result, nil
 }
 
@@ -229,7 +264,8 @@ func QualifyStreamableHTTPMCP(ctx context.Context, endpoint string) (StdioProbeR
 	if _, err := validateMCPHTTPEndpoint(endpoint); err != nil {
 		return StdioProbeResult{}, err
 	}
-	initResult, err := httpRoundTrip(ctx, endpoint, 1, "initialize", map[string]any{
+	op := mcpHTTPOperation{endpoint: endpoint}
+	initResult, err := op.roundTrip(ctx, 1, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "polis-capability-probe", "version": "0.15.0"},
@@ -237,14 +273,14 @@ func QualifyStreamableHTTPMCP(ctx context.Context, endpoint string) (StdioProbeR
 	if err != nil {
 		return StdioProbeResult{}, err
 	}
-	if _, _, err := postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil); err != nil {
+	if _, _, err := op.post(ctx, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil); err != nil {
 		return StdioProbeResult{}, err
 	}
-	toolsResult, err := httpRoundTrip(ctx, endpoint, 2, "tools/list", map[string]any{})
+	toolsResult, err := op.roundTrip(ctx, 2, "tools/list", map[string]any{})
 	if err != nil {
 		return StdioProbeResult{}, err
 	}
-	resourcesResult, err := httpRoundTrip(ctx, endpoint, 3, "resources/list", map[string]any{})
+	resourcesResult, err := op.roundTrip(ctx, 3, "resources/list", map[string]any{})
 	if err != nil {
 		var rpcErr *mcpHTTPRPCError
 		if !errors.As(err, &rpcErr) || rpcErr.code != mcpHTTPMethodNotFound {
@@ -278,7 +314,8 @@ func CallStreamableHTTPMCPTool(ctx context.Context, endpoint, toolName string, a
 	if _, err := validateMCPHTTPEndpoint(endpoint); err != nil {
 		return StdioCallResult{}, err
 	}
-	initResult, err := httpRoundTrip(ctx, endpoint, 1, "initialize", map[string]any{
+	op := mcpHTTPOperation{endpoint: endpoint}
+	initResult, err := op.roundTrip(ctx, 1, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "polis-tool-call", "version": "0.15.0"},
@@ -286,7 +323,7 @@ func CallStreamableHTTPMCPTool(ctx context.Context, endpoint, toolName string, a
 	if err != nil {
 		return StdioCallResult{}, err
 	}
-	if _, _, err := postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil); err != nil {
+	if _, _, err := op.post(ctx, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil); err != nil {
 		return StdioCallResult{}, err
 	}
 	var init struct {
@@ -299,7 +336,7 @@ func CallStreamableHTTPMCPTool(ctx context.Context, endpoint, toolName string, a
 	if err = json.Unmarshal(initResult, &init); err != nil {
 		return StdioCallResult{}, core.Malformed
 	}
-	callResult, err := httpRoundTrip(ctx, endpoint, 2, "tools/call", map[string]any{
+	callResult, err := op.roundTrip(ctx, 2, "tools/call", map[string]any{
 		"name":      toolName,
 		"arguments": json.RawMessage(arguments),
 	})
