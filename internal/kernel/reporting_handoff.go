@@ -361,7 +361,11 @@ FROM events WHERE company_id=$1 AND kind='task.handoff.revise' AND payload->>'so
 				}
 				_, err = tx.Exec(ctx, "UPDATE maintenance_cases SET status='verification_failed',passed=false,reviewed_commit='',updated_at=now() WHERE company_id=$1 AND id=$2", s.company, caseID)
 				if err == nil {
-					_, err = tx.Exec(ctx, "UPDATE tasks SET state='ready',flow_phase='assigned',generation=generation+1,flow_note=$3 WHERE company_id=$1 AND id=$2", s.company, parentID, choice.Instructions)
+					note := "Latest manager feedback: " + choice.Instructions
+				if parent.FlowNote != "" {
+					note = parent.FlowNote + "\n\n" + note
+				}
+				_, err = tx.Exec(ctx, "UPDATE tasks SET state='ready',flow_phase='assigned',generation=generation+1,flow_note=$3 WHERE company_id=$1 AND id=$2", s.company, parentID, note)
 				}
 			} else {
 				_, err = tx.Exec(ctx, "UPDATE tasks SET state='completed' WHERE company_id=$1 AND id=$2", s.company, parentID)
