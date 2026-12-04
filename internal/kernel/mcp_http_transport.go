@@ -237,8 +237,9 @@ func QualifyStreamableHTTPMCP(ctx context.Context, endpoint string) (StdioProbeR
 	if err != nil {
 		return StdioProbeResult{}, err
 	}
-	// Best-effort initialized notification (no id).
-	_, _, _ = postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil)
+	if _, _, err := postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil); err != nil {
+		return StdioProbeResult{}, err
+	}
 	toolsResult, err := httpRoundTrip(ctx, endpoint, 2, "tools/list", map[string]any{})
 	if err != nil {
 		return StdioProbeResult{}, err
@@ -285,7 +286,9 @@ func CallStreamableHTTPMCPTool(ctx context.Context, endpoint, toolName string, a
 	if err != nil {
 		return StdioCallResult{}, err
 	}
-	_, _, _ = postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil)
+	if _, _, err := postMCPHTTP(ctx, endpoint, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}, nil); err != nil {
+		return StdioCallResult{}, err
+	}
 	var init struct {
 		ProtocolVersion string `json:"protocolVersion"`
 		ServerInfo      struct {
