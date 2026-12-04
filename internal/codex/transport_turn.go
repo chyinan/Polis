@@ -12,6 +12,30 @@ import (
 
 var errTurnStopRequested = errors.New("turn stop requested")
 
+// ToolReplyFailed reports whether a Polis tool result should be flagged as failed on the wire.
+func ToolReplyFailed(name string, raw json.RawMessage) (bool, error) {
+	var status struct {
+		Error string
+		Data  json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return false, err
+	}
+	if status.Error != "" {
+		return true, nil
+	}
+	if name == "mcp_call" && len(status.Data) > 0 {
+		var receipt struct{ Outcome string }
+		if json.Unmarshal(status.Data, &receipt) == nil {
+			switch receipt.Outcome {
+			case "denied", "failed", "timeout":
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 type replayedToolCall struct {
 	Tool      string
 	Arguments string
@@ -276,13 +300,11 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 				result.State, result.Boundary = "interrupted_after_checkpoint", true
 				return result, nil
 			}
-			var status struct {
-				Error string `json:"error"`
-			}
-			if e = json.Unmarshal(toolResult, &status); e != nil {
+			failed, e := ToolReplyFailed(strings.TrimPrefix(p.Tool, "polis_"), toolResult)
+			if e != nil {
 				return result, e
 			}
-			body, e := json.Marshal(map[string]any{"contentItems": []any{map[string]any{"type": "inputText", "text": string(toolResult)}}, "success": status.Error == ""})
+			body, e := json.Marshal(map[string]any{"contentItems": []any{map[string]any{"type": "inputText", "text": string(toolResult)}}, "success": !failed})
 			if e != nil {
 				return result, e
 			}

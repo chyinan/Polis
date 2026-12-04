@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"polis/internal/codex"
 )
 
 // One private loopback MCP endpoint per employee session. The bearer credential
@@ -148,11 +150,11 @@ func (b *openCodeTools) call(req mcpRequest) (any, error) {
 	}
 	b.calls++
 	raw, _ := b.handler(args.Name, "opencode-"+id, args.Arguments)
-	var status struct{ Error string }
-	if err := json.Unmarshal(raw, &status); err != nil {
+	failed, err := codex.ToolReplyFailed(args.Name, raw)
+	if err != nil {
 		return nil, err
 	}
-	result := map[string]any{"content": []any{map[string]string{"type": "text", "text": string(raw)}}, "isError": status.Error != ""}
+	result := map[string]any{"content": []any{map[string]string{"type": "text", "text": string(raw)}}, "isError": failed}
 	b.replies[id] = openCodeToolReply{args.Name, string(args.Arguments), result}
 	return result, nil
 }
