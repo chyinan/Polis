@@ -209,7 +209,7 @@ function EvolutionPanel({api, companyId, queue, state, select}: PageProps & Read
   return <Panel>
     <Switch label="全自动自进化" checked={state.enabled} onChange={enabled => save.mutate(enabled)}
       disabled={save.isPending || (!queue.configured && !state.enabled)}
-      hint="团队持续调用模型，自主选题、修改 Go 后端、审核和隔离试跑。通过后用新版源码继续下一轮。启用集团自动升级后，空闲时会切换集团后端。" />
+      hint="团队自动检查 Go 后端，也能处理你提交的页面和组件需求。通过审核和隔离试跑后，集团会在空闲时升级。" />
     {!queue.configured && <p className={shared.formHint} role="status">{queue.readiness || '请先配置源码和验证环境。'}</p>}
     {save.isPending && <p className={shared.formHint} role="status">正在更新运行状态…</p>}
     {save.isError && <ErrorState title="更新自进化设置失败" message={save.error.message} />}
@@ -357,6 +357,7 @@ function verificationReport(report: string): string {
     const data: unknown = JSON.parse(report);
     if (typeof data !== 'object' || data === null || !('baseline' in data) || !('candidate' in data)) return report;
     const lines: string[] = [];
+    if ('frontendPassed' in data && data.frontendPassed) lines.push('前端类型检查、生产构建与 Vitest 全部通过');
     if ('command' in data && Array.isArray(data.command) && data.command.every(part => typeof part === 'string')) lines.push(data.command.join(' '));
     if ('image' in data && typeof data.image === 'string' && data.image) lines.push(`镜像 ${data.image}`);
     if ('baselineTree' in data && typeof data.baselineTree === 'string' && data.baselineTree) lines.push(`回归基线树 ${data.baselineTree}`);

@@ -68,7 +68,15 @@ func (e Engine) CheckPromotion(ctx context.Context, baseCommit, candidateCommit,
 	if actual != diff {
 		return errors.New("stored patch differs from the selected Git revisions")
 	}
-	if err = e.checkBackendChanges(ctx, c, command[4:]); err != nil {
+	pages, ePage := e.pageChange(ctx, c)
+	if ePage != nil {
+		return ErrIneligibleChange
+	}
+	if pages {
+		if !explicitlyRequested || !receipt.FrontendPassed {
+			return ErrIneligibleChange
+		}
+	} else if err = e.checkBackendChanges(ctx, c, command[4:]); err != nil {
 		return err
 	}
 	tree, tests, err := e.comparisonTree(ctx, c)

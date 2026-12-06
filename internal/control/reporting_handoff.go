@@ -95,6 +95,9 @@ func (w *providerWorker) assignmentPrompt(prompt string) string {
 			prompt += " Only the configured repository_verify command runs tests. A suite covers the named tests it actually executed. When revising, first inspect the existing patch. If the requested behavior and regression tests are already present and the suite covers the requested evidence, call repository_verify again on that same patch and summarize the matched tests."
 			prompt += "\nMaintenance request:\n" + c.Description
 		}
+		if c.Category == "request" {
+			prompt += " For a requested UI change, edit only frontend/src/pages or frontend/src/components (.tsx, .ts, .css). Submit backend changes separately. repository_verify automatically builds the UI and runs Vitest for a UI patch. Check frontendPassed in the receipt."
+		}
 		if c.IsEvolution && c.Category != "request" {
 			prompt += "\nThe offline verifier has no PostgreSQL DSN. Choose a behavior reproducible by a self-contained test without external services. Database-gated tests will skip."
 			prompt += "\nThe verification report must identify a named test that fails on the original source and passes on the candidate. A new Go test is run against both versions. A baseline compile error is insufficient."

@@ -31,21 +31,23 @@ def run() -> None:
         page.on("response", record_response)
 
         page.goto(BASE_URL, wait_until="domcontentloaded")
-        expect(page.get_by_role("heading", name="公司总览")).to_be_visible(timeout=15_000)
+        expect(page.get_by_role("heading", name="公司总览", exact=True)).to_be_visible(timeout=15_000)
         page.wait_for_timeout(2_000)
         expect(page.get_by_text(COMPANY_ID, exact=True).first).to_be_visible()
         page.screenshot(path=str(EVIDENCE_DIR / "overview.png"), full_page=True)
 
+        # Page titles must match exactly: section headings (e.g. a mission title)
+        # may contain the same words.
         for path, heading in [
             ("/group/overview", "公司总览"),
             (f"/companies/{COMPANY_ID}/settings", "设置"),
             (f"/companies/{COMPANY_ID}/operations", "运行与资源"),
-            (f"/companies/{COMPANY_ID}/collaboration", "协作 Inbox"),
-            (f"/companies/{COMPANY_ID}/notifications", "接管通知"),
+            (f"/companies/{COMPANY_ID}/collaboration", "协作收件箱"),
+            (f"/companies/{COMPANY_ID}/notifications", "对外通知"),
             (f"/companies/{COMPANY_ID}/mission", "使命"),
         ]:
             page.goto(BASE_URL + path, wait_until="domcontentloaded")
-            expect(page.get_by_role("heading", name=heading)).to_be_visible(timeout=15_000)
+            expect(page.get_by_role("heading", name=heading, exact=True)).to_be_visible(timeout=15_000)
         page.screenshot(path=str(EVIDENCE_DIR / "mission.png"), full_page=True)
         browser.close()
 

@@ -33,6 +33,7 @@ type VerificationRun struct {
 }
 
 type VerificationResult struct {
+	FrontendPassed       bool            `json:"frontendPassed,omitempty"`
 	BaseCommit           string          `json:"baseCommit"`
 	CandidateCommit      string          `json:"candidateCommit"`
 	BaselineTree         string          `json:"baselineTree"`
@@ -215,6 +216,17 @@ func (e Engine) Verify(ctx context.Context, id string) (VerificationResult, erro
 		return result, fmt.Errorf("candidate verification: %w", err)
 	}
 	result.compareTests()
+	pages, pageErr := e.pageChange(ctx, c)
+	if pageErr != nil {
+		return result, pageErr
+	}
+	if pages && result.Passed {
+		if _, err = e.BuildPages(ctx, c.CandidateCommit); err != nil {
+			result.Passed = false
+			return result, err
+		}
+		result.FrontendPassed = true
+	}
 	return result, nil
 }
 

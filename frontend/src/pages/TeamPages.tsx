@@ -192,7 +192,7 @@ export function TaskPage({api, companyId}: PageProps) {
   const tasks = overview.tasks;
   const employees = new Map(overview.employees.map(employee => [employee.employeeId, employee]));
   const selected = tasks.find(task => task.taskId === selectedId) ?? tasks[0] ?? null;
-  const columns = TASK_COLUMNS.map(column => ({...column, tasks: tasks.filter(task => task.state === column.state)})).filter(column => column.state !== 'cancelled' || column.tasks.length > 0);
+  const columns = TASK_COLUMNS.map(column => ({...column, tasks: tasks.filter(task => task.state === column.state)})).filter(column => column.tasks.length > 0);
   const done = tasks.filter(task => task.state === 'completed').length;
 
   function open(taskId: string): void {
@@ -203,11 +203,11 @@ export function TaskPage({api, companyId}: PageProps) {
   return <div className={shared.viewStack}>
     <PageHeader eyebrow="公司 / 任务" meta={<><span className={styles.metaStrong}>{done}/{tasks.length}</span> 已完成</>} title="任务" />
     <Tabs active={tab} onChange={setTab} tabs={TASK_TABS} />
-    {tab !== 'board' ? <TaskSubpage api={api} companyId={companyId} overview={overview} tab={tab} task={selected} /> : tasks.length === 0 ? <div className={styles.emptyPanel}>还没有任务。启动使命后，员工会自己拆解出任务。</div> : <div className={styles.board}>
+    {tab !== 'board' ? <TaskSubpage api={api} companyId={companyId} overview={overview} tab={tab} task={selected} /> : tasks.length === 0 ? <div className={styles.emptyPanel}>暂无任务</div> : <div className={styles.board}>
       {columns.map(column => <section className={styles.column} data-state={column.state} key={column.state}>
         <header className={styles.columnHead}><span className={styles.columnDot} />{column.label}<span className={styles.columnCount}>{column.tasks.length}</span></header>
         <ul className={styles.columnBody}>
-          {column.tasks.length === 0 ? <li className={styles.columnEmpty}>暂无</li> : column.tasks.map(task => {
+          {column.tasks.map(task => {
             const owner = employees.get(task.ownerEmployeeId);
             const artifactCount = overview.artifacts.filter(artifact => artifact.taskId === task.taskId).length;
             const acceptance = ACCEPTANCE[task.acceptance];

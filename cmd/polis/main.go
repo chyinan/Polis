@@ -137,6 +137,21 @@ func serveWorkbench() error {
 	}
 	shutdownRequested := make(chan struct{}, 1)
 	router := http.NewServeMux()
+	router.HandleFunc("GET /api/desktop/pages", func(w http.ResponseWriter, r *http.Request) {
+		hash := os.Getenv("POLIS_GROUP_PAGES_HASH")
+		if hash == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Query().Get("hash") == hash {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Polis-Pages", hash)
+		w.Header().Set("Access-Control-Expose-Headers", "X-Polis-Pages")
+		http.ServeFile(w, r, os.Getenv("POLIS_GROUP_PAGES"))
+	})
 	router.Handle("/api/workbench/", workbench.NewHandler(store, commandService))
 	router.HandleFunc("/healthz", func(response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {

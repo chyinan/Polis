@@ -409,13 +409,6 @@
   list-style: none;
 }
 
-.columnEmpty {
-  padding: var(--space-4) 0;
-  color: var(--text-disabled);
-  font-size: var(--text-sm);
-  text-align: center;
-}
-
 .taskCard {
   display: flex;
   width: 100%;

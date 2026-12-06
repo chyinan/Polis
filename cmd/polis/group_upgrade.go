@@ -20,14 +20,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"polis/internal/core"
+	"polis/internal/maintenance"
 )
 
 // The installed controller owns selection. Child versions never run migrations.
-const incorporated = "eab35762a27e4a59a8811e78bd47690c73c9e7c7"
+const incorporated = "9378f4efeae44f2a0525bf9ca556b4ca89b54129"
 
 var revisionID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-type groupVersion struct{ Commit, Digest string }
+type groupVersion struct{ Commit, Digest, Pages string }
 type groupSelection struct {
 	Stock             string
 	Current, Previous groupVersion
@@ -101,6 +102,14 @@ func (g *groupHost) start(v groupVersion) error {
 	}
 	cmd := exec.Command(path, "serve-worker")
 	cmd.Env = append(os.Environ(), "POLIS_GROUP_RUNTIME=1", "POLIS_MAINTENANCE_BASE_COMMIT="+v.Commit)
+	if v.Pages != "" {
+		ui := filepath.Join(g.root, v.Commit+".json")
+		hash, e := fileDigest(ui)
+		if e != nil || hash != v.Pages {
+			return errors.New("page bundle digest mismatch")
+		}
+		cmd.Env = append(cmd.Env, "POLIS_GROUP_PAGES="+ui, "POLIS_GROUP_PAGES_HASH="+hash)
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
@@ -342,7 +351,12 @@ func (g *groupHost) build(ctx context.Context, head, stock string) (groupVersion
 	if err != nil {
 		return v, err
 	}
+	pages := false
 	for _, path := range strings.Fields(paths) {
+		if maintenance.PagePath(path) {
+			pages = true
+			continue
+		}
 		if !strings.HasPrefix(path, "internal/") || !strings.HasSuffix(path, ".go") {
 			return v, errors.New("change requires an installer")
 		}
@@ -380,5 +394,16 @@ func (g *groupHost) build(ctx context.Context, head, stock string) (groupVersion
 	if err = os.Rename(tmp.Name(), filepath.Join(g.root, rev+".exe")); err != nil {
 		return v, err
 	}
-	return groupVersion{rev, digest}, nil
+	version := groupVersion{Commit: rev, Digest: digest}
+	if pages {
+		bundle, err := (maintenance.Engine{Repository: g.repo, StateRoot: g.root}).BuildPages(ctx, rev)
+		if err != nil {
+			return v, err
+		}
+		if err = os.WriteFile(filepath.Join(g.root, rev+".json"), bundle, 0600); err != nil {
+			return v, err
+		}
+		version.Pages = fmt.Sprintf("%x", sha256.Sum256(bundle))
+	}
+	return version, nil
 }

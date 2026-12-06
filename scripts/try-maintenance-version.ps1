@@ -131,7 +131,7 @@ function Get-BackendHash([string]$path) {
 }
 function Assert-GoChanges([string]$base, [string]$tip) {
     $paths = @(Invoke-RepositoryGit diff --no-renames --name-only $base $tip)
-    if (!$paths.Count -or @($paths | Where-Object { $_ -cnotmatch '^(?:internal|cmd/polis)/.+\.go$' }).Count) {
+    if (!$paths.Count -or @($paths | Where-Object { $_ -cnotmatch '^(?:internal|cmd/polis)/.+\.go$' -and !($AutomaticTrial -and $_ -cmatch '^frontend/src/(pages|components)/.+\.(tsx?|css)$') }).Count) {
         throw 'Maintenance activation supports Go-only backend changes with identical migration, module and desktop files.'
     }
 }
