@@ -22,6 +22,6 @@ This naming update does not change the architecture, scope, permissions, testing
 
 ## Baseline availability
 
-On 2026-09-08, the designated workspace was empty and was not a Git repository. The supplied kickoff instructions are preserved in `CODEX_START_v0.4.5_2026-09-08.md`.
+On 2026-09-08, the designated workspace was empty and was not a Git repository.
 
 The design pack was subsequently supplied and verified. `spec/design-v0.4.5/` directly contains `00_START_HERE.md` and `ARCHITECTURE.md`; `spec/archives/` preserves the source ZIP. Current implementation and verification status is recorded in `docs/implementation/PROGRESS.md`.
