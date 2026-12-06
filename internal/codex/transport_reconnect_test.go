@@ -278,6 +278,11 @@ func TestR03AT1ProtocolHelper(t *testing.T) {
 			fmt.Printf("{\"id\":%s,\"result\":{\"turn\":{\"id\":\"%s\"}}}\n", msg.ID, r03aFixtureTurn)
 			fmt.Printf("{\"method\":\"turn/started\",\"params\":{\"threadId\":\"%s\",\"turn\":{\"id\":\"%s\",\"status\":\"inProgress\"}}}\n", r03aFixtureThread, r03aFixtureTurn)
 			switch mode {
+			case "legacy_compaction":
+				fmt.Printf("{\"method\":\"thread/compacted\",\"params\":{\"threadId\":\"foreign\",\"turnId\":%q}}\n", r03aFixtureTurn)
+				for i := 0; i < 2; i++ {
+					fmt.Printf("{\"method\":\"thread/compacted\",\"params\":{\"threadId\":%q,\"turnId\":%q}}\n", r03aFixtureThread, r03aFixtureTurn)
+				}
 			case "disconnect":
 				for _, line := range strings.Split(strings.TrimSpace(string(r03aDisconnectFixture)), "\n")[1:] {
 					var envelope struct {
@@ -323,6 +328,11 @@ func TestR03AT1ProtocolHelper(t *testing.T) {
 				} else {
 					fmt.Println(`{"method":"turn/completed","params":{"threadId":"01a08132-be2d-7ec3-b64e-3532231f9d02","turn":{"id":"01a08132-be80-7e11-97f7-02012cb901d1","status":"completed"}}}`)
 				}
+			}
+		case "thread/inject_items":
+			if mode == "legacy_compaction" {
+				fmt.Printf("{\"id\":%s,\"result\":{}}\n", msg.ID)
+				fmt.Printf("{\"method\":\"turn/completed\",\"params\":{\"threadId\":%q,\"turn\":{\"id\":%q,\"status\":\"completed\"}}}\n", r03aFixtureThread, r03aFixtureTurn)
 			}
 		case "turn/interrupt":
 			fmt.Printf("{\"id\":%s,\"result\":{\"accepted\":true}}\n", msg.ID)

@@ -11,6 +11,10 @@ import (
 	"strings"
 )
 
+func discoverInstalledCodexForAccount(context.Context) (string, string, error) {
+	return discoverInstalledCodex()
+}
+
 func readCodexBinaryVersion(ctx context.Context, binary string) (string, error) {
 	command := exec.CommandContext(ctx, binary, "--version")
 	output, err := command.Output()

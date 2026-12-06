@@ -46,6 +46,16 @@ export async function recheckDesktopProvider(): Promise<DesktopRuntimeSnapshot> 
   return invoke<DesktopRuntimeSnapshot>('recheck_provider');
 }
 
+export type MaintenanceVersionAction = 'trial' | 'activate' | 'revert';
+
+export async function maintenanceVersionAvailable(): Promise<boolean> {
+  return isDesktopHost() && await invoke<boolean>('maintenance_version_available');
+}
+
+export async function runMaintenanceVersion(companyId: string, caseId: string, action: MaintenanceVersionAction): Promise<string> {
+  return invoke<string>('run_maintenance_version', {companyId, caseId, action});
+}
+
 export async function setLastCompany(companyId: string): Promise<void> {
   return invoke('set_last_company', {companyId});
 }

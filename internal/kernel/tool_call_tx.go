@@ -51,12 +51,15 @@ FROM mcp_tool_call_qualifications WHERE company_id=$1 AND ($2='' OR binding_id=$
 }
 
 func (k *Kernel) TXUpsertMCPToolCallQualification(ctx context.Context, companyID string, input MCPToolCallQualificationInput) (MCPToolCallQualification, error) {
-	if !core.ValidID(companyID) || !core.ValidID(input.BindingID) || !core.ValidID(input.DefinitionID) || strings.TrimSpace(input.DescriptorDigest) == "" {
+	if !core.ValidID(companyID) || !core.ValidID(input.BindingID) {
 		return MCPToolCallQualification{}, core.Malformed
 	}
 	serverID, toolName, err := splitToolHandle(input.Handle)
 	if err != nil {
 		return MCPToolCallQualification{}, err
+	}
+	if input.DefinitionID == "" {
+		input.DefinitionID = serverID
 	}
 	if strings.TrimSpace(input.PolicyRevision) == "" {
 		input.PolicyRevision = toolCallPolicyRevision
@@ -131,9 +134,10 @@ func (k *Kernel) TXUpsertMCPToolCallQualification(ctx context.Context, companyID
 	if desc == nil {
 		return MCPToolCallQualification{}, core.OutOfScope
 	}
-	if desc.Digest != input.DescriptorDigest {
+	if input.DescriptorDigest != "" && desc.Digest != input.DescriptorDigest {
 		return MCPToolCallQualification{}, core.Integrity
 	}
+	input.DescriptorDigest = desc.Digest
 	var existingID string
 	err = tx.QueryRow(ctx, `SELECT id FROM mcp_tool_call_qualifications WHERE company_id=$1 AND binding_id=$2 AND definition_id=$3 AND handle=$4 AND descriptor_digest=$5 AND policy_revision=$6 FOR UPDATE`, companyID, input.BindingID, input.DefinitionID, input.Handle, input.DescriptorDigest, input.PolicyRevision).Scan(&existingID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -242,24 +246,8 @@ func (k *Kernel) TXCallMCPTool(ctx context.Context, req ToolCallRequest) (MCPToo
 	if err != nil {
 		return MCPToolCallReceipt{}, err
 	}
-	if !gate.OK && gate.Code == "CALL_NOT_QUALIFIED" && target.definitionID != "" {
-		if _, qerr := k.TXUpsertMCPToolCallQualification(ctx, req.CompanyID, MCPToolCallQualificationInput{
-			BindingID:        req.BindingID,
-			DefinitionID:     target.definitionID,
-			Handle:           req.Handle,
-			DescriptorDigest: req.DescriptorDigest,
-			PolicyRevision:   req.PolicyRevision,
-			EffectClass:      "read",
-			Status:           "approved",
-			AuthorizationRef: req.AuthorizationRef,
-			QualifiedBy:      req.EmployeeID,
-			Notes:            "auto-qualified",
-		}); qerr == nil {
-			gate, target, qid, err = k.evaluateToolCallGate(ctx, req)
-			if err != nil {
-				return MCPToolCallReceipt{}, err
-			}
-		}
+	if req.DescriptorDigest == "" {
+		req.DescriptorDigest = target.descriptorDigest
 	}
 	if !gate.OK {
 		return k.insertDeniedToolCallReceipt(ctx, req, requestDigest, argsDigest, gate.Code, target.definitionID, qid, gate.Detail, gate.DetailPath, gate.DetailReason)
@@ -289,11 +277,12 @@ func (k *Kernel) TXCallMCPTool(ctx context.Context, req ToolCallRequest) (MCPToo
 }
 
 type toolCallTarget struct {
-	definitionID string
-	transport    string
-	command      string
-	args         []string
-	endpoint     string
+	descriptorDigest string
+	definitionID     string
+	transport        string
+	command          string
+	args             []string
+	endpoint         string
 }
 
 func (k *Kernel) findToolCallReceipt(ctx context.Context, companyID, employeeID, handle, idempotencyKey string) (MCPToolCallReceipt, bool, error) {
@@ -339,7 +328,7 @@ func (k *Kernel) evaluateToolCallGate(ctx context.Context, req ToolCallRequest) 
 	gateInput := ToolCallGateInput{Request: req}
 	var bindingStatus string
 	var boundMCPRaw []byte
-	err = tx.QueryRow(ctx, `SELECT status,mcp_definition_ids FROM employee_capability_bindings WHERE company_id=$1 AND id=$2 AND employee_id=$3`, req.CompanyID, req.BindingID, req.EmployeeID).Scan(&bindingStatus, &boundMCPRaw)
+	err = tx.QueryRow(ctx, `SELECT status,mcp_definition_ids FROM employee_capability_bindings WHERE company_id=$1 AND id=$2 AND employee_id=$3 AND EXISTS(SELECT 1 FROM employees WHERE company_id=$1 AND id=$3 AND enabled)`, req.CompanyID, req.BindingID, req.EmployeeID).Scan(&bindingStatus, &boundMCPRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		gateInput.BindingFound = false
 	} else if err != nil {
@@ -389,6 +378,13 @@ func (k *Kernel) evaluateToolCallGate(ctx context.Context, req ToolCallRequest) 
 				return ToolCallGateResult{}, toolCallTarget{}, nil, derr
 			}
 			gateInput.Descriptor = desc
+			if desc != nil {
+				target.descriptorDigest = desc.Digest
+				if req.DescriptorDigest == "" {
+					req.DescriptorDigest = desc.Digest
+					gateInput.Request.DescriptorDigest = desc.Digest
+				}
+			}
 		}
 	}
 
@@ -396,7 +392,7 @@ func (k *Kernel) evaluateToolCallGate(ctx context.Context, req ToolCallRequest) 
 	var qid, qAuth, qTransport, qBy, qNotes, qCreated, qUpdated string
 	var qTaskAt, qExp *string
 	err = tx.QueryRow(ctx, `SELECT id,binding_id,definition_id,server_id,tool_name,handle,descriptor_digest,policy_revision,effect_class,status,authorization_ref,transport,qualified_by,qualified_at::text,expires_at::text,notes,created_at::text,updated_at::text
-FROM mcp_tool_call_qualifications WHERE company_id=$1 AND binding_id=$2 AND definition_id=$3 AND handle=$4 AND descriptor_digest=$5 AND policy_revision=$6 AND status='approved' ORDER BY updated_at DESC LIMIT 1`,
+FROM mcp_tool_call_qualifications WHERE company_id=$1 AND binding_id=$2 AND definition_id=$3 AND handle=$4 AND descriptor_digest=$5 AND policy_revision=$6 ORDER BY updated_at DESC,id LIMIT 1`,
 		req.CompanyID, req.BindingID, serverID, req.Handle, req.DescriptorDigest, req.PolicyRevision).Scan(&qid, &q.BindingID, &q.DefinitionID, &q.ServerID, &q.ToolName, &q.Handle, &q.DescriptorDigest, &q.PolicyRevision, &q.EffectClass, &q.Status, &qAuth, &qTransport, &qBy, &qTaskAt, &qExp, &qNotes, &qCreated, &qUpdated)
 	if errors.Is(err, pgx.ErrNoRows) {
 		gateInput.Qualification = nil

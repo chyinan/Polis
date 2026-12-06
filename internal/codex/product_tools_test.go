@@ -10,6 +10,7 @@ import (
 func TestProductEmployeeToolsExposeGenericAuthorizedTaskSemantics(t *testing.T) {
 	tools := ProductEmployeeTools()
 	want := []string{
+		"polis_instruction_reply", "polis_team_list", "polis_skills_list", "polis_skill_load", "polis_skill_reference", "polis_mcp_list", "polis_mcp_describe", "polis_mcp_call", "polis_peer_send", "polis_peer_receive",
 		"polis_work_current",
 		"polis_context_read",
 		"polis_workspace_read",
@@ -39,10 +40,10 @@ func TestProductEmployeeToolsExposeGenericAuthorizedTaskSemantics(t *testing.T) 
 				t.Errorf("%s description contains task-specific term %q: %s", want[i], forbidden, description)
 			}
 		}
-		if i == 2 && !strings.Contains(strings.ToLower(description), "current authorized task workspace") {
+		if tool["name"] == "polis_workspace_read" && !strings.Contains(strings.ToLower(description), "current authorized task workspace") {
 			t.Errorf("workspace_read description is not task-scoped: %s", description)
 		}
-		if i == 4 && !strings.Contains(strings.ToLower(description), "acceptance contract bound to this task") {
+		if tool["name"] == "polis_workspace_check" && !strings.Contains(strings.ToLower(description), "acceptance contract bound to this task") {
 			t.Errorf("workspace_check description does not expose binding semantics: %s", description)
 		}
 	}

@@ -57,7 +57,7 @@ func TestNativeDynamicCallbackWithScriptedProvider(t *testing.T) {
 	defer server.Close()
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	args, _, e := runner.NativeArgs(binary, home, "")
+	args, e := runner.NativeArgs(binary, home, "")
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -12,7 +12,6 @@ import (
 	"polis/internal/runner"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestInitializeExitBeforeProtocolHelper(t *testing.T) {
@@ -29,6 +28,9 @@ func TestInitializeFailureCapturesSafeLifecycleEvidence(t *testing.T) {
 	p, err := runner.Start("initialize-evidence", []string{exe, "-test.run=^TestInitializeExitBeforeProtocolHelper$"}, append(os.Environ(), "POLIS_INITIALIZE_EXIT_HELPER=1"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := p.WaitError(); err == nil {
+		t.Fatal("helper should exit with status 17")
 	}
 	evidenceRoot := t.TempDir()
 	client, err := NewWithModelAndVersion(p, evidenceRoot, "gpt-5.6-luna", runner.NativeVersionNumber)
@@ -133,70 +135,5 @@ func TestForeignNativeCorrelationNeverReachesKernel(t *testing.T) {
 	_, e = c.Turn(ctx, thread, "medium", "test", func(string, string, json.RawMessage) (json.RawMessage, bool) { called = true; return nil, false })
 	if e == nil || called {
 		t.Fatal("foreign native identity reached worker")
-	}
-}
-func TestBudgetPersistsReservations(t *testing.T) {
-	path := t.TempDir() + "/budget.json"
-	b, e := NewBudget(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	for i := 0; i < 3; i++ {
-		if e = b.Reserve("medium"); e != nil {
-			t.Fatal(e)
-		}
-	}
-	if e = b.Reserve("medium"); e == nil {
-		t.Fatal("profile cap exceeded")
-	}
-	if _, e = NewBudget(path); e == nil {
-		t.Fatal("restart reset allowance")
-	}
-}
-
-func TestReducedRetestBudgetDoesNotExpandToDefaults(t *testing.T) {
-	b, e := NewBudget(t.TempDir()+"/budget.json", 2, 1)
-	if e != nil {
-		t.Fatal(e)
-	}
-	for _, p := range []string{"medium", "medium", "high"} {
-		if e = b.Reserve(p); e != nil {
-			t.Fatal(e)
-		}
-	}
-	if e = b.Reserve("medium"); e == nil {
-		t.Fatal("medium cap expanded")
-	}
-	if e = b.Reserve("high"); e == nil {
-		t.Fatal("high cap expanded")
-	}
-}
-
-func TestBackendOnlyBudgetAllowsZeroHighTurns(t *testing.T) {
-	b, e := NewBudget(t.TempDir()+"/backend-only.json", 1, 0)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = b.Reserve("medium"); e != nil {
-		t.Fatal(e)
-	}
-	if e = b.Reserve("high"); e == nil {
-		t.Fatal("backend-only boundary unexpectedly reserved High")
-	}
-}
-
-func TestPersistedBudgetKeepsOriginalDeadline(t *testing.T) {
-	path := t.TempDir() + "/expired.json"
-	started := time.Now().UTC().Add(-11 * time.Minute)
-	raw, _ := json.Marshal(Budget{Started: started, MediumLimit: 2, HighLimit: 1})
-	if e := os.WriteFile(path, raw, 0600); e != nil {
-		t.Fatal(e)
-	}
-	b, e := OpenBudget(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = b.Reserve("high"); e == nil {
-		t.Fatal("expired budget regained a fresh window")
 	}
 }

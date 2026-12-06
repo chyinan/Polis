@@ -1,5 +1,8 @@
 // pattern: Imperative Shell
 
+import {parseAutoDispatch, parseEvolutionState, parseMaintenanceCase, parseMaintenanceQueue, type ApproveMaintenanceRequest, type CreateMaintenanceRequest, type MaintenanceCaseScope, type SetMaintenancePolicyRequest, type StartMaintenanceRequest} from '../domain/maintenance';
+import {validateEmployeeModelCatalog} from '../domain/workbench-validation';
+
 import type {ActivityView, ArtifactDetailView, CapabilityCatalogView, CodexModelCatalogView, CollaborationItem, CompanyCommandReceipt, CompanyOverviewView, CompanySummaryView, MissionCommandReceipt, NotificationsView, OperatorInstructionReceipt, OperatorInstructionView, OperationsView, RuntimeSettingsView, WorkspaceView} from '../domain/workbench';
 import {validateActivityEvent, validateActivityView, validateArtifactDetail, validateCapabilityCatalog, validateCodexModelCatalog, validateCollaboration, validateCompanyList, validateCompanyOverview, validateMCPToolCallQualification, validateMCPToolCallQualificationList, validateMCPToolCallReceipt, validateMCPToolCallReceiptList, validateMissionCommandReceipt, validateNotifications, validateOperatorInstructionReceipt, validateOperatorInstructions, validateOperations, validateRuntimeSettings, validateSkillReferenceRead, validateSkillSummaryPage, validateVisibleResourcePage, validateToolDescriptor, validateToolSummaryPage, validateWorkspace, validationMessage} from '../domain/workbench-validation';
 import {assertCompanyScope, CommandApiError, isValidActivityLimit, isValidOpaqueCursor, type ActivityEventListener, type ActivityQueryOptions, type ActivityStreamOptions, type ActivityStreamStatusListener, type ArchiveCompanyOptions, type CompanyDraftOptions, type CompanyScopeOptions, type ConfigureNotificationRouteOptions, type CreateMissionOptions, type CreateOperatorInstructionOptions, type DescribeVisibleToolOptions, type DispatchNotificationsOptions, type GetMCPToolCallReceiptOptions, type ImportSkillDocumentOptions, type ImportSkillLibraryOptions, type ImportSkillOptions, type ListMCPToolCallQualificationsOptions, type ListMCPToolCallReceiptsOptions, type ListVisibleResourcesOptions, type ListVisibleSkillsOptions, type ListVisibleToolsOptions, type LoadSkillOptions, type MissionCommandOptions, type OperatorInstructionQueryOptions, type QualifyMCPOptions, type ReadSkillReferenceOptions, type RegisterMCPOptions, type SkillRevisionStatusOptions, type TestNotificationOptions, type UpdateCompanyOptions, type UpdateRuntimeSettingsOptions, type UpsertCapabilityBindingOptions, type UpsertMCPToolCallQualificationOptions, type WorkbenchApi} from './workbench-api';
@@ -34,9 +37,9 @@ export class RealWorkbenchApi implements WorkbenchApi {
     return result.value;
   }
 
-  async getCodexModelCatalog(options: CompanyScopeOptions): Promise<CodexModelCatalogView> {
+  async getCodexModelCatalog(options: CompanyScopeOptions & {provider?: 'codex' | 'opencode'}): Promise<CodexModelCatalogView> {
     assertCompanyScope(options.companyId);
-    const raw = await this.get(`/companies/${encodeURIComponent(options.companyId)}/settings/models`);
+    const raw = await this.get(`/companies/${encodeURIComponent(options.companyId)}/settings/models${options.provider === 'opencode' ? '?provider=opencode' : ''}`);
     const result = validateCodexModelCatalog(raw);
     if (!result.success) {
       throw new Error(`failed to load Codex model catalog: ${validationMessage(result.issues)}`);
@@ -44,17 +47,25 @@ export class RealWorkbenchApi implements WorkbenchApi {
     return result.value;
   }
 
+  async getEmployeeModelCatalog(companyId?: string) {
+    if (companyId !== undefined) assertCompanyScope(companyId);
+    const scope = companyId === undefined ? '' : `/companies/${encodeURIComponent(companyId)}`;
+    const result = validateEmployeeModelCatalog(await this.get(`${scope}/settings/employee-models`));
+    if (!result.success) throw new Error(validationMessage(result.issues));
+    return result.value;
+  }
+
   async createCompany(options: CompanyDraftOptions): Promise<CompanyCommandReceipt> {
     assertCompanyScope(options.id);
     assertRequestID(options.requestId);
-    const raw = await this.post('/companies', options.requestId, {id: options.id, name: options.name, workspaceRoot: options.workspaceRoot, roster: options.roster, requestId: options.requestId});
+    const raw = await this.post('/companies', options.requestId, {id: options.id, name: options.name, workspaceRoot: options.workspaceRoot, roster: options.roster, ...(options.selfEvolution ? {selfEvolution: true} : {}), requestId: options.requestId});
     return validateCompanyCommandReceipt(raw, 'company.create');
   }
 
   async updateCompany(options: UpdateCompanyOptions): Promise<CompanyCommandReceipt> {
     assertCompanyScope(options.companyId);
     assertRequestID(options.requestId);
-    const raw = await this.post(`/companies/${encodeURIComponent(options.companyId)}/organization`, options.requestId, {name: options.name, workspaceRoot: options.workspaceRoot, roster: options.roster, requestId: options.requestId});
+    const raw = await this.post(`/companies/${encodeURIComponent(options.companyId)}/organization`, options.requestId, {name: options.name, workspaceRoot: options.workspaceRoot, roster: options.roster, unlimitedTools:options.unlimitedTools, requestId: options.requestId});
     return validateCompanyCommandReceipt(raw, 'company.update');
   }
 
@@ -137,6 +148,50 @@ export class RealWorkbenchApi implements WorkbenchApi {
       throw new Error(`failed to load operations: ${validationMessage(result.issues)}`);
     }
     return result.value;
+  }
+
+  async listMaintenanceCases({companyId}: CompanyScopeOptions) {
+    const raw = await this.get(maintenancePath(companyId));
+    return parseMaintenanceQueue(raw, companyId);
+  }
+
+  async getMaintenanceCase({companyId, caseId}: MaintenanceCaseScope) {
+    const raw = await this.get(maintenancePath(companyId, caseId));
+    return parseMaintenanceCase(raw, companyId, caseId);
+  }
+
+  async setMaintenanceEvolution({companyId, enabled, requestId}: SetMaintenancePolicyRequest) {
+    assertRequestID(requestId);
+    return parseEvolutionState(await this.post(maintenancePath(companyId) + '/evolution', requestId, {enabled, requestId}));
+  }
+
+  async setMaintenanceAutoDispatch({companyId, enabled, requestId}: SetMaintenancePolicyRequest) {
+    assertRequestID(requestId);
+    return parseAutoDispatch(await this.post(maintenancePath(companyId) + '/auto-dispatch', requestId, {enabled, requestId}));
+  }
+
+  async createMaintenanceCase({companyId, title, description, requestId}: CreateMaintenanceRequest) {
+    assertRequestID(requestId);
+    const raw = await this.post(maintenancePath(companyId), requestId, {title, description, requestId});
+    return parseMaintenanceCase(raw, companyId);
+  }
+
+  async startMaintenance({companyId, caseId, requestId}: StartMaintenanceRequest) {
+    assertRequestID(requestId);
+    const raw = await this.post(maintenancePath(companyId, caseId) + '/start', requestId, {requestId});
+    return parseMaintenanceCase(raw, companyId, caseId);
+  }
+
+  async approveMaintenance({companyId, caseId, candidateCommit, requestId}: ApproveMaintenanceRequest) {
+    assertRequestID(requestId);
+    const raw = await this.post(maintenancePath(companyId, caseId) + '/approve', requestId, {candidateCommit, requestId});
+    return parseMaintenanceCase(raw, companyId, caseId);
+  }
+
+  async rejectMaintenance({companyId, caseId, candidateCommit, requestId}: ApproveMaintenanceRequest) {
+    assertRequestID(requestId);
+    const raw = await this.post(maintenancePath(companyId, caseId) + '/reject', requestId, {candidateCommit, requestId});
+    return parseMaintenanceCase(raw, companyId, caseId);
   }
 
   async listNotifications(options: CompanyScopeOptions): Promise<NotificationsView> {
@@ -376,7 +431,7 @@ export class RealWorkbenchApi implements WorkbenchApi {
     assertCompanyScope(options.companyId);
     assertCompanyScope(options.missionId);
     assertRequestID(options.requestId);
-    const raw = await this.post(`/companies/${encodeURIComponent(options.companyId)}/missions/${encodeURIComponent(options.missionId)}/start`, options.requestId, {requestId: options.requestId});
+    const raw = await this.post(`/companies/${encodeURIComponent(options.companyId)}/missions/${encodeURIComponent(options.missionId)}/start`, options.requestId, {requestId: options.requestId, collaborative: options.collaborative});
     return validateCommandReceipt(raw, 'mission.start');
   }
 
@@ -448,6 +503,14 @@ function withoutCompany<T extends {companyId: string}>(options: T): Omit<T, 'com
   return body as Omit<T, 'companyId'>;
 }
 
+function maintenancePath(companyId: string, caseId?: string): string {
+  assertCompanyScope(companyId);
+  const path = `/companies/${encodeURIComponent(companyId)}/maintenance`;
+  if (caseId === undefined) return path;
+  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(caseId)) throw new Error('维修工单 ID 无效');
+  return `${path}/${encodeURIComponent(caseId)}`;
+}
+
 function assertRequestID(requestID: string): void {
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(requestID)) {
     throw new CommandApiError('MALFORMED_INPUT', 400, 'failed to write workbench command: request id is invalid');
@@ -482,8 +545,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Back-off for re-opening a stream the browser gave up on (HTTP error, CORS, backend restart). */
+const STREAM_RETRY_DELAYS_MS: ReadonlyArray<number> = [1000, 2000, 5000, 10000, 15000];
+
 class EventStreamClient {
   private source: EventSource | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly baseUrl: string, private readonly enabled: boolean, private readonly sessionToken: string | null) {}
 
@@ -495,54 +562,77 @@ class EventStreamClient {
     }
     onStatus?.('connecting');
     let lastSeenSequence = streamSequence(options.cursor);
-    const params = new URLSearchParams();
-    params.set('cursor', options.cursor);
-    if (this.sessionToken !== null) {
-      params.set('desktop_token', this.sessionToken);
-    }
-    const path = `${this.baseUrl}/companies/${encodeURIComponent(options.companyId)}/stream?${params.toString()}`;
-    const source = new EventSource(path, {withCredentials: true});
-    source.onopen = () => onStatus?.('open');
-    source.onerror = () => onStatus?.('reconnecting');
-    source.addEventListener('activity', event => {
-      const message = event as MessageEvent<string>;
-      try {
-        const parsed: unknown = JSON.parse(message.data);
-        const result = validateActivityEvent(parsed);
-        if (result.success) {
-          const sequence = streamSequence(result.value.companySeq);
-          if (sequence !== null && lastSeenSequence !== null && sequence <= lastSeenSequence) {
+    let attempt = 0;
+    let stopped = false;
+
+    const open = (): void => {
+      const params = new URLSearchParams();
+      params.set('cursor', lastSeenSequence === null ? options.cursor : `company-seq:${lastSeenSequence}`);
+      if (this.sessionToken !== null) {
+        params.set('desktop_token', this.sessionToken);
+      }
+      // No credentials: the token travels in the URL. In the desktop app the page
+      // (tauri://localhost) and the API (127.0.0.1) are different origins, and a
+      // credentialed EventSource would be rejected by CORS before it ever opened.
+      const source = new EventSource(`${this.baseUrl}/companies/${encodeURIComponent(options.companyId)}/stream?${params.toString()}`);
+      this.source = source;
+      source.onopen = () => {
+        attempt = 0;
+        onStatus?.('open');
+      };
+      source.onerror = () => {
+        if (stopped || this.source !== source) return;
+        onStatus?.('reconnecting');
+        // CONNECTING: the browser retries by itself. CLOSED: it gave up, so retry here.
+        if (source.readyState !== EventSource.CLOSED) return;
+        source.close();
+        this.source = null;
+        const delay = STREAM_RETRY_DELAYS_MS[Math.min(attempt, STREAM_RETRY_DELAYS_MS.length - 1)] ?? 15000;
+        attempt += 1;
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null;
+          if (!stopped) open();
+        }, delay);
+      };
+      source.addEventListener('activity', event => {
+        const message = event as MessageEvent<string>;
+        try {
+          const parsed: unknown = JSON.parse(message.data);
+          const result = validateActivityEvent(parsed);
+          if (result.success) {
+            const sequence = streamSequence(result.value.companySeq);
+            if (sequence !== null && lastSeenSequence !== null && sequence <= lastSeenSequence) {
+              return;
+            }
+            if (sequence !== null) {
+              lastSeenSequence = sequence;
+            }
+            listener(result.value);
             return;
           }
-          if (sequence !== null) {
-            lastSeenSequence = sequence;
-          }
-          listener(result.value);
-        } else {
-          if (this.source === source) {
-            source.close();
-            this.source = null;
-          }
-          onStatus?.('incompatible');
+        } catch {
+          // fall through to incompatible
         }
-      } catch {
-        if (this.source === source) {
-          source.close();
-          this.source = null;
-        }
-        onStatus?.('incompatible');
-      }
-    });
-    this.source = source;
-    return () => {
-      if (this.source === source) {
+        stopped = true;
         this.close();
-        onStatus?.('closed');
-      }
+        onStatus?.('incompatible');
+      });
+    };
+
+    open();
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      this.close();
+      onStatus?.('closed');
     };
   }
 
   private close(): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     this.source?.close();
     this.source = null;
   }

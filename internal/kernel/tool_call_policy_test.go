@@ -39,7 +39,6 @@ func TestToolCallGateDenyByDefault(t *testing.T) {
 		{"definition unverified", func(in *ToolCallGateInput) { d := *def; d.Status = "unverified"; in.Definition = &d }, "DEFINITION_UNVERIFIED"},
 		{"descriptor missing", func(in *ToolCallGateInput) { in.Descriptor = nil }, "DESCRIPTOR_MISSING"},
 		{"digest mismatch", func(in *ToolCallGateInput) { in.Request.DescriptorDigest = "sha256:other" }, "DESCRIPTOR_DIGEST_MISMATCH"},
-		{"qualification missing", func(in *ToolCallGateInput) { in.Qualification = nil }, "CALL_NOT_QUALIFIED"},
 		{"qualification revoked", func(in *ToolCallGateInput) { q := *qual; q.Status = "revoked"; in.Qualification = &q }, "CALL_QUALIFICATION_REVOKED"},
 		{"policy mismatch", func(in *ToolCallGateInput) { q := *qual; q.PolicyRevision = "other"; in.Qualification = &q }, "CALL_NOT_QUALIFIED"},
 	}

@@ -1,7 +1,7 @@
 // pattern: Imperative Shell
 
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import type {CompanyDraftOptions, ConfigureNotificationRouteOptions, CreateMissionOptions, CreateOperatorInstructionOptions, DescribeVisibleToolOptions, DispatchNotificationsOptions, GetMCPToolCallReceiptOptions, ImportSkillDocumentOptions, ImportSkillLibraryOptions, ImportSkillOptions, ListMCPToolCallQualificationsOptions, ListMCPToolCallReceiptsOptions, ListVisibleResourcesOptions, ListVisibleSkillsOptions, ListVisibleToolsOptions, LoadSkillOptions, MissionCommandOptions, QualifyMCPOptions, ReadSkillReferenceOptions, RegisterMCPOptions, SkillRevisionStatusOptions, TestNotificationOptions, UpdateCompanyOptions, ArchiveCompanyOptions, UpdateRuntimeSettingsOptions, UpsertCapabilityBindingOptions, UpsertMCPToolCallQualificationOptions, WorkbenchApi} from './workbench-api';
 import type {ActivityStreamStatus} from './workbench-api';
 
@@ -166,10 +166,20 @@ export function useRuntimeSettings(api: WorkbenchApi, companyId: string) {
   });
 }
 
-export function useCodexModelCatalog(api: WorkbenchApi, companyId: string, enabled: boolean) {
+export function useEmployeeModelCatalog(api: WorkbenchApi, companyId?: string) {
   return useQuery({
-    queryKey: ['workbench', api.mode, 'codex-model-catalog', companyId],
-    queryFn: () => api.getCodexModelCatalog({companyId}),
+    queryKey: ['workbench', api.mode, 'employee-models', companyId ?? null],
+    queryFn: () => api.getEmployeeModelCatalog(companyId),
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useCodexModelCatalog(api: WorkbenchApi, companyId: string, enabled: boolean, provider: 'codex' | 'opencode' = 'codex') {
+  return useQuery({
+    queryKey: ['workbench', api.mode, 'codex-model-catalog', companyId, provider],
+    queryFn: () => api.getCodexModelCatalog({companyId, provider}),
     enabled,
     staleTime: 60_000,
     retry: false,
@@ -189,14 +199,19 @@ export function useActivityEvents(api: WorkbenchApi, companyId: string, cursor: 
 export function useActivityStream(api: WorkbenchApi, companyId: string, snapshotCursor: string | null): ActivityStreamStatus {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<ActivityStreamStatus>('closed');
+  // The stream resumes from its own last event; a newer snapshot must not tear it down.
+  const cursorRef = useRef(snapshotCursor);
+  cursorRef.current = snapshotCursor;
+  const hasCursor = snapshotCursor !== null;
 
   useEffect(() => {
-    if (api.mode !== 'real' || snapshotCursor === null) {
+    const cursor = cursorRef.current;
+    if (api.mode !== 'real' || cursor === null) {
       setStatus('closed');
       return undefined;
     }
     return api.subscribeToActivityEvents(
-      {companyId, cursor: snapshotCursor},
+      {companyId, cursor},
       () => {
         void Promise.all([
           queryClient.invalidateQueries({queryKey: ['workbench', api.mode, 'company-overview', companyId]}),
@@ -213,7 +228,7 @@ export function useActivityStream(api: WorkbenchApi, companyId: string, snapshot
         }
       },
     );
-  }, [api, companyId, queryClient, snapshotCursor]);
+  }, [api, companyId, queryClient, hasCursor]);
 
   return status;
 }
@@ -268,7 +283,12 @@ export function useUpdateRuntimeSettings(api: WorkbenchApi) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (options: UpdateRuntimeSettingsOptions) => api.updateRuntimeSettings(options),
-    onSuccess: async (_receipt, options) => queryClient.invalidateQueries({queryKey: ['workbench', api.mode, 'runtime-settings', options.companyId]}),
+    onSuccess: async (_receipt, options) => {
+      await Promise.all([
+        queryClient.invalidateQueries({queryKey: ['workbench', api.mode, 'runtime-settings', options.companyId]}),
+        queryClient.invalidateQueries({queryKey: ['workbench', api.mode, 'employee-models', options.companyId]}),
+      ]);
+    },
   });
 }
 
@@ -276,6 +296,7 @@ export function useOperatorInstructions(api: WorkbenchApi, companyId: string) {
   return useQuery({
     queryKey: ['workbench', api.mode, 'operator-instructions', companyId],
     queryFn: () => api.listOperatorInstructions({companyId}),
+    refetchInterval: api.mode === 'real' ? 10_000 : false,
     staleTime: 5_000,
   });
 }
@@ -292,6 +313,7 @@ export function useCollaboration(api: WorkbenchApi, companyId: string) {
   return useQuery({
     queryKey: ['workbench', api.mode, 'collaboration', companyId],
     queryFn: () => api.listCollaboration({companyId}),
+    refetchInterval: api.mode === "real" ? 5_000 : false,
     staleTime: 5_000,
   });
 }
@@ -326,6 +348,7 @@ export function useNotifications(api: WorkbenchApi, companyId: string) {
   return useQuery({
     queryKey: ['workbench', api.mode, 'notifications', companyId],
     queryFn: () => api.listNotifications({companyId}),
+    refetchInterval: api.mode === 'real' ? 10_000 : false,
     staleTime: 5_000,
   });
 }

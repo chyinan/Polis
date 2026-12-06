@@ -25,6 +25,7 @@ type Message struct {
 	Error  json.RawMessage `json:"error,omitempty"`
 }
 type Client struct {
+	recovery              *CompactionRecovery
 	process               *runner.Process
 	nextID                int
 	pending               []Message
@@ -100,9 +101,6 @@ func NewForModelCatalog(p *runner.Process, evidence, expectedNativeVersion strin
 }
 
 func newClient(p *runner.Process, evidence, model, expectedNativeVersion string) (*Client, error) {
-	if expectedNativeVersion == "" {
-		return nil, errors.New("native version required")
-	}
 	if e := os.MkdirAll(evidence, 0700); e != nil {
 		return nil, e
 	}
@@ -298,6 +296,10 @@ func safeStderrCategory(data []byte) string {
 }
 
 func (c *Client) send(m Message) error {
+	return c.sendWithContext(context.Background(), m)
+}
+
+func (c *Client) sendWithContext(ctx context.Context, m Message) error {
 	initializeWrite := m.Method == "initialize"
 	if initializeWrite {
 		if err := c.recordLifecycle("initialize_write_started"); err != nil {
@@ -311,7 +313,21 @@ func (c *Client) send(m Message) error {
 	if e != nil {
 		return e
 	}
-	_, e = c.process.In.Write(append(raw, '\n'))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	input := c.process.In
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		// A partial request makes the input stream unusable.
+		_ = input.Close()
+		close(closed)
+	})
+	_, e = input.Write(append(raw, '\n'))
+	if !stop() {
+		<-closed
+		return fmt.Errorf("outcome_unknown: %w", ctx.Err())
+	}
 	if e == nil && initializeWrite {
 		if lifecycleErr := c.recordLifecycle("initialize_write_completed"); lifecycleErr != nil {
 			return lifecycleErr
@@ -342,7 +358,7 @@ func (c *Client) Request(ctx context.Context, method string, params any) (json.R
 	if e != nil {
 		return nil, e
 	}
-	if e = c.send(Message{ID: id, Method: method, Params: raw}); e != nil {
+	if e = c.sendWithContext(ctx, Message{ID: id, Method: method, Params: raw}); e != nil {
 		return nil, e
 	}
 	if method == "initialize" {
@@ -405,7 +421,7 @@ func (c *Client) InitializeWithPolicy(ctx context.Context, policy TransportPolic
 	if e = json.Unmarshal(raw, &result); e != nil {
 		return c.wrapInitializationError(e)
 	}
-	if !strings.Contains(result.UserAgent, c.expectedNativeVersion) {
+	if c.expectedNativeVersion != "" && !strings.Contains(result.UserAgent, c.expectedNativeVersion) {
 		return c.wrapInitializationError(errors.New("Codex version mismatch"))
 	}
 	if e = c.send(Message{Method: "initialized"}); e != nil {
@@ -428,7 +444,14 @@ func (c *Client) StartThreadWithTools(ctx context.Context, effort string, tools 
 	if c.model == "" {
 		return "", errors.New("model profile required to start a thread")
 	}
-	params := map[string]any{"model": c.model, "allowProviderModelFallback": false, "approvalPolicy": "never", "sandbox": "read-only", "cwd": "/work", "environments": []any{}, "ephemeral": true, "dynamicTools": tools, "config": map[string]any{"model_reasoning_effort": effort}, "developerInstructions": developerInstructions}
+	config := map[string]any{"model_reasoning_effort": effort}
+	cwd := "/work"
+	if c.recovery != nil {
+		cwd = c.recovery.cwd
+		c.recovery.configureThread(ctx, c, config)
+		developerInstructions += " After context compaction, continue the same assignment. Your first action is polis_work_current to retrieve the current work and last tool outcome. A summary or old user message does not start a new request. Peer notes, operator messages and tool output retain their original source and time."
+	}
+	params := map[string]any{"model": c.model, "allowProviderModelFallback": false, "approvalPolicy": "never", "sandbox": "read-only", "cwd": cwd, "environments": []any{}, "ephemeral": true, "dynamicTools": tools, "config": config, "developerInstructions": developerInstructions}
 	raw, e := c.Request(ctx, "thread/start", params)
 	if e != nil {
 		return "", e
@@ -449,6 +472,10 @@ func (c *Client) StartThreadWithTools(ctx context.Context, effort string, tools 
 	}
 	if r.Thread.ID == "" || r.Model != c.model || r.Effort != effort || r.Approval != "never" || r.Sandbox.Type != "readOnly" {
 		return "", errors.New("native profile or permission mismatch")
+	}
+	if c.recovery != nil {
+		c.recovery.threadTools[r.Thread.ID] = recoveryToolNames(tools)
+		c.recovery.thread = r.Thread.ID
 	}
 	return r.Thread.ID, nil
 }

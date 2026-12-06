@@ -17,6 +17,7 @@ const (
 	TextContainsAllRunnerRevision = "text-contains-all@1"
 	maxRequiredTextItems          = 8
 	maxRequiredTextBytes          = 512
+	maxRequiredTextTotalBytes     = 2048
 )
 
 var identityPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,80}$`)
@@ -50,6 +51,24 @@ func ValidateContract(contract *AcceptanceContract) error {
 	if contract == nil {
 		return nil
 	}
+	return validateRequiredText(contract, maxRequiredTextBytes, maxRequiredTextTotalBytes, false)
+}
+
+// ValidBindingIntegrity checks the frozen literal criteria and configuration digest.
+func ValidBindingIntegrity(binding *Binding) bool {
+	if binding == nil || !identityPattern.MatchString(binding.TaskID) || !identityPattern.MatchString(binding.MissionID) || binding.ConfigurationDigest == "" {
+		return false
+	}
+	// Bound growth using the longest replacement and shortest placeholder.
+	const placeholderBytes = len("{{task_id}}")
+	growth := max(0, max(len(binding.TaskID), len(binding.MissionID))-placeholderBytes)
+	maxItemBytes := maxRequiredTextBytes + maxRequiredTextBytes/placeholderBytes*growth
+	maxTotalBytes := maxRequiredTextTotalBytes + maxRequiredTextTotalBytes/placeholderBytes*growth
+	return validateRequiredText(&binding.Contract, maxItemBytes, maxTotalBytes, true) == nil &&
+		ConfigurationDigest(*binding) == binding.ConfigurationDigest
+}
+
+func validateRequiredText(contract *AcceptanceContract, maxItemBytes, maxTotalBytes int, frozen bool) error {
 	if contract.Revision != AcceptanceContractRevision || len(contract.RequiredText) == 0 || len(contract.RequiredText) > maxRequiredTextItems {
 		return ErrInvalidContract
 	}
@@ -57,7 +76,7 @@ func ValidateContract(contract *AcceptanceContract) error {
 	total := 0
 	for _, criterion := range contract.RequiredText {
 		criterion = strings.TrimSpace(criterion)
-		if criterion == "" || len(criterion) > maxRequiredTextBytes || !validPlaceholders(criterion) {
+		if criterion == "" || len(criterion) > maxItemBytes || (!frozen && !validPlaceholders(criterion)) {
 			return ErrInvalidContract
 		}
 		if _, exists := seen[criterion]; exists {
@@ -66,7 +85,7 @@ func ValidateContract(contract *AcceptanceContract) error {
 		seen[criterion] = struct{}{}
 		total += len(criterion)
 	}
-	if total > 2048 {
+	if total > maxTotalBytes {
 		return ErrInvalidContract
 	}
 	return nil
@@ -81,12 +100,17 @@ func Bind(taskID, missionID string, contract *AcceptanceContract) (*Binding, err
 	if !identityPattern.MatchString(taskID) || !identityPattern.MatchString(missionID) || ValidateContract(contract) != nil {
 		return nil, ErrInvalidContract
 	}
-	bound := AcceptanceContract{Revision: contract.Revision, RequiredText: make([]string, len(contract.RequiredText))}
-	for i, criterion := range contract.RequiredText {
+	bound := AcceptanceContract{Revision: contract.Revision, RequiredText: make([]string, 0, len(contract.RequiredText))}
+	seen := make(map[string]struct{}, len(contract.RequiredText))
+	for _, criterion := range contract.RequiredText {
 		criterion = strings.TrimSpace(criterion)
 		criterion = strings.ReplaceAll(criterion, "{{mission_id}}", missionID)
 		criterion = strings.ReplaceAll(criterion, "{{task_id}}", taskID)
-		bound.RequiredText[i] = criterion
+		if _, exists := seen[criterion]; exists {
+			continue
+		}
+		seen[criterion] = struct{}{}
+		bound.RequiredText = append(bound.RequiredText, criterion)
 	}
 	binding := &Binding{
 		TaskID:             taskID,

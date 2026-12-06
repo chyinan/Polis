@@ -50,7 +50,7 @@ func TestRealProviderWorkerAdapterUsesOfflineRuntimeAndFinalizesWorkerLifecycle(
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, err := service.StartMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "bridge-start"})
+	started, err := service.StartMission(ctx, company, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "bridge-start"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ WHERE v.company_id=$1 AND t.mission_id=$2`, company, created.TargetID).Scan(&bin
 	if json.Unmarshal(checkReportRaw, &checkReport) != nil || checkReport.Status != taskvalidation.StatusPass || checkReport.ConfigurationDigest != bindingDigest || checkReport.WorkspaceRevision != 2 {
 		t.Fatalf("product check report is not bound to current Task: %+v", checkReport)
 	}
-	if _, err = service.StartMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "bridge-start-duplicate"}); !errors.Is(err, core.Conflict) {
+	if _, err = service.StartMission(ctx, company, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "bridge-start-duplicate"}); !errors.Is(err, core.Conflict) {
 		t.Fatalf("duplicate start error=%v, want %s", err, core.Conflict)
 	}
 	service.Close()
@@ -130,7 +130,7 @@ func TestRealProviderWorkerAdapterMissingBindingCannotQualifyOrSubmit(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.StartMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "no-validation-start"}); err != nil {
+	if _, err = service.StartMission(ctx, company, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "no-validation-start"}); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(ctx, dsn)
@@ -155,7 +155,7 @@ func TestRealProviderWorkerAdapterMissingBindingCannotQualifyOrSubmit(t *testing
 		if err == nil {
 			err = pool.QueryRow(ctx, "SELECT count(*) FROM worker_checks WHERE company_id=$1 AND phase='product' AND NOT passed AND report->>'status'='VALIDATION_NOT_CONFIGURED'", company).Scan(&checks)
 		}
-		if err == nil && sessionState == "stopped" && taskState == "working" && artifacts == 0 && checkpoints == 0 && checks == 1 {
+		if err == nil && sessionState == "stopped" && taskState == "blocked" && artifacts == 0 && checkpoints == 0 && checks == 1 {
 			if runtime.Stats().ProviderEgress != 0 || runtime.Stats().Reservations != 0 {
 				t.Fatalf("missing-binding offline run used provider: %+v", runtime.Stats())
 			}
@@ -192,7 +192,7 @@ func TestRealProviderWorkerAdapterCancelsOfflineTurnWithoutOrphan(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.StartMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "cancel-start"}); err != nil {
+	if _, err = service.StartMission(ctx, company, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "cancel-start"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = service.CancelMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "cancel-command"}); err != nil {
@@ -246,7 +246,7 @@ func TestRealProviderWorkerAdapterClosesReservationAfterPreTurnStop(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.StartMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "r0-5b16-reservation-start"}); err != nil {
+	if _, err = service.StartMission(ctx, company, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "r0-5b16-reservation-start"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = service.CancelMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "r0-5b16-reservation-stop"}); err != nil {
@@ -254,90 +254,6 @@ func TestRealProviderWorkerAdapterClosesReservationAfterPreTurnStop(t *testing.T
 	}
 	if got := runtime.closeReasons(); len(got) != 1 || got[0] == "" {
 		t.Fatalf("reservation close calls=%v, want one classified close", got)
-	}
-}
-
-func TestRealProviderWorkerAdapterReservationBearingPreflightStopsBeforeTurn(t *testing.T) {
-	dsn := os.Getenv("POLIS_R0_5B16_TEST_DSN")
-	if dsn == "" {
-		t.Skip("dedicated R0.5B16 PostgreSQL required")
-	}
-	ctx := context.Background()
-	k, err := kernel.Open(ctx, dsn, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer k.Close()
-	company := fmt.Sprintf("r05b16-reservation-preflight-%d", time.Now().UTC().UnixNano())
-	if _, err = k.TXCreateCompany(ctx, company); err != nil {
-		t.Fatal(err)
-	}
-	runtime := &reservationTrackingRuntime{FakeRuntime: provider.NewFakeRuntime(provider.FakeRuntimeConfig{TurnDelay: 2 * time.Second})}
-	adapter, err := NewRealProviderWorkerAdapter(k, runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := NewService(k, adapter)
-	created, err := service.CreateMission(ctx, company, CreateMissionRequest{
-		Title:              "reservation bridge preflight",
-		Goal:               "reach initialize and thread start without a provider turn",
-		RequestID:          "r0-5b16-preflight-create",
-		AcceptanceContract: &taskvalidation.AcceptanceContract{Revision: taskvalidation.AcceptanceContractRevision, RequiredText: []string{"Mission ID: {{mission_id}}", "Task ID: {{task_id}}", "Acknowledgement:", "Task summary:"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = k.TXStartMissionCommand(ctx, k.LocalScope(company), created.TargetID, "r0-5b16-preflight-start"); err != nil {
-		t.Fatal(err)
-	}
-	qualifier, ok := any(adapter).(interface {
-		QualifyLocalReservedBusinessContext(context.Context, string, string) (BusinessContextPreflightResult, error)
-	})
-	if !ok {
-		t.Fatal("real provider adapter has no reservation-bearing local qualification boundary")
-	}
-	result, err := qualifier.QualifyLocalReservedBusinessContext(ctx, company, created.TargetID)
-	if err != nil {
-		t.Fatalf("reservation-bearing preflight result=%+v error=%v", result, err)
-	}
-	if !result.ProcessStarted || !result.InitializePassed || !result.ThreadStarted || !result.CleanStop {
-		t.Fatalf("reservation-bearing preflight did not reach clean thread boundary: %+v", result)
-	}
-	if got := runtime.closeReasons(); len(got) != 1 || got[0] == "" {
-		t.Fatalf("reservation close calls=%v, want one classified close", got)
-	}
-	if got := runtime.turnCalls(); got != 0 {
-		t.Fatalf("reservation-bearing preflight started %d turns", got)
-	}
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	rows, err := pool.Query(ctx, "SELECT payload->>'status' FROM events WHERE company_id=$1 AND kind='provider.runtime.lifecycle' ORDER BY company_seq", company)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var phases []string
-	for rows.Next() {
-		var phase string
-		if err = rows.Scan(&phase); err != nil {
-			t.Fatal(err)
-		}
-		phases = append(phases, phase)
-	}
-	if err = rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	wantPhases := []string{"adapter_start_entered", "reservation_bound", "process_created", "process_attached"}
-	if len(phases) < len(wantPhases) {
-		t.Fatalf("lifecycle phases=%v, want at least %v", phases, wantPhases)
-	}
-	for index, phase := range wantPhases {
-		if phases[index] != phase {
-			t.Fatalf("lifecycle phases=%v, want prefix %v", phases, wantPhases)
-		}
 	}
 }
 
@@ -350,7 +266,7 @@ type reservationTrackingRuntime struct {
 
 func (r *reservationTrackingRuntime) ExecutionProfile() provider.ExecutionProfile {
 	profile := r.FakeRuntime.ExecutionProfile()
-	profile.Purpose = provider.ProductReservationBridgeQualificationPurpose
+	profile.Purpose = "reservation-test"
 	return profile
 }
 
@@ -425,7 +341,7 @@ func TestRealProviderWorkerAdapterProcessStartFailureFinalizesSession(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.StartMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "failure-start"}); err == nil {
+	if _, err = service.StartMission(ctx, company, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "failure-start"}); err == nil {
 		t.Fatal("provider process start failure was accepted")
 	}
 	var live, stopped int
@@ -467,7 +383,7 @@ func TestRealProviderWorkerAdapterDisconnectIsInconclusiveAndStopped(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.StartMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "disconnect-start"}); err != nil {
+	if _, err = service.StartMission(ctx, company, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "disconnect-start"}); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(ctx, dsn)
@@ -515,7 +431,7 @@ func TestRealProviderWorkerAdapterInitializationFailureUsesInitializationEvent(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.StartMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "r0-5b15-initialize-start"}); err != nil {
+	if _, err = service.StartMission(ctx, company, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "r0-5b15-initialize-start"}); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(ctx, dsn)
@@ -547,51 +463,6 @@ func TestRealProviderWorkerAdapterInitializationFailureUsesInitializationEvent(t
 	t.Fatal("timed out waiting for provider.runtime.initialization_failed")
 }
 
-func TestRealProviderWorkerAdapterBusinessContextLocalPreflightAvoidsReservation(t *testing.T) {
-	dsn := os.Getenv("POLIS_R05B15_TEST_DSN")
-	if dsn == "" {
-		t.Skip("dedicated R0.5B15 PostgreSQL required")
-	}
-	ctx := context.Background()
-	k, err := kernel.Open(ctx, dsn, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer k.Close()
-	company := fmt.Sprintf("r05b15-business-preflight-%d", time.Now().UTC().UnixNano())
-	if _, err = k.TXCreateCompany(ctx, company); err != nil {
-		t.Fatal(err)
-	}
-	runtime := newLocalQualificationFakeRuntime()
-	adapter, err := NewRealProviderWorkerAdapter(k, runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := NewService(k, adapter)
-	created, err := service.CreateMission(ctx, company, CreateMissionRequest{
-		Title:              "business context local preflight",
-		Goal:               "reach initialize and thread start without a provider turn",
-		RequestID:          "r0-5b15-preflight-create",
-		AcceptanceContract: &taskvalidation.AcceptanceContract{Revision: taskvalidation.AcceptanceContractRevision, RequiredText: []string{"Mission ID: {{mission_id}}", "Task ID: {{task_id}}", "Acknowledgement:", "Task summary:"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = k.TXStartMissionCommand(ctx, k.LocalScope(company), created.TargetID, "r0-5b15-preflight-start"); err != nil {
-		t.Fatal(err)
-	}
-	result, err := adapter.QualifyLocalBusinessContext(ctx, company, created.TargetID)
-	if err != nil {
-		t.Fatalf("business preflight result=%+v error type=%T error=%q detail=%+v", result, err, err, err)
-	}
-	if !result.ProcessStarted || !result.InitializePassed || !result.ThreadStarted || result.RegisteredToolCount != 7 || !result.BusinessBindingPassed || !result.CleanStop {
-		t.Fatalf("local business preflight did not pass its boundary: %+v", result)
-	}
-	if stats := runtime.Stats(); stats.Reservations != 0 || stats.ProviderEgress != 0 {
-		t.Fatalf("local business preflight used provider accounting: %+v", stats)
-	}
-}
-
 func TestRealProviderWorkerAdapterThreadStartFailureUsesThreadStartEvent(t *testing.T) {
 	dsn := os.Getenv("POLIS_R05B15_TEST_DSN")
 	if dsn == "" {
@@ -617,7 +488,7 @@ func TestRealProviderWorkerAdapterThreadStartFailureUsesThreadStartEvent(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.StartMission(ctx, company, MissionCommandRequest{MissionID: created.TargetID, RequestID: "r0-5b15-thread-start"}); err != nil {
+	if _, err = service.StartMission(ctx, company, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "r0-5b15-thread-start"}); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(ctx, dsn)
@@ -698,26 +569,6 @@ type threadStartFailureSession struct{ provider.Session }
 
 func (threadStartFailureSession) StartThread(context.Context, provider.ThreadStartOptions) (string, error) {
 	return "", errors.New("offline thread start failed before a turn")
-}
-
-type localQualificationFakeRuntime struct {
-	*provider.FakeRuntime
-	profile provider.ExecutionProfile
-}
-
-func newLocalQualificationFakeRuntime() *localQualificationFakeRuntime {
-	base := provider.NewFakeRuntime(provider.FakeRuntimeConfig{TurnDelay: time.Millisecond})
-	profile := base.ExecutionProfile()
-	profile.Purpose = provider.ProductLocalProcessLaunchQualificationPurpose
-	profile.ToolCallLimit = 0
-	return &localQualificationFakeRuntime{FakeRuntime: base, profile: profile}
-}
-
-func (r *localQualificationFakeRuntime) ExecutionProfile() provider.ExecutionProfile {
-	return r.profile
-}
-func (r *localQualificationFakeRuntime) StartLocalQualification(ctx context.Context, options provider.SessionStartOptions) (provider.Session, error) {
-	return r.FakeRuntime.Start(ctx, options)
 }
 
 func waitForTerminalEvent(t *testing.T, ctx context.Context, pool *pgxpool.Pool, company, kind string) {

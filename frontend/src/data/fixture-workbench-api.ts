@@ -1,5 +1,8 @@
 // pattern: Imperative Shell
 
+import type {AutoDispatchPolicy, EvolutionState, MaintenanceCase, MaintenanceQueue} from '../domain/maintenance';
+import type {EmployeeModelCatalog} from '../domain/workbench';
+
 import type {
   ActivityEvent,
   ActivityView,
@@ -412,6 +415,10 @@ export class FixtureWorkbenchApi implements WorkbenchApi {
     throw new CommandApiError('SIMULATED_MODE', 409, 'commands are unavailable in fixture mode');
   }
 
+  async getEmployeeModelCatalog(): Promise<EmployeeModelCatalog> {
+    return {defaultProvider: 'fake', defaultModel: 'deterministic/fake', providers: []};
+  }
+
   async updateCompany(): Promise<CompanyCommandReceipt> {
     throw new CommandApiError('SIMULATED_MODE', 409, 'commands are unavailable in fixture mode');
   }
@@ -447,6 +454,39 @@ export class FixtureWorkbenchApi implements WorkbenchApi {
   async getOperations(options: CompanyScopeOptions): Promise<OperationsView> {
     assertCompanyScope(options.companyId);
     return {companyId: options.companyId, toolCallsUsed: this.overview.resources.toolCallsUsed, toolCallsLimit: this.overview.resources.toolCallsLimit, toolBudgetQuality: this.overview.resources.toolBudgetQuality, inputTokens: null, outputTokens: null, elapsedRuntime: null, workerCount: '0', postgresqlStatus: 'not_applicable', casStatus: 'not_applicable', eventStreamStatus: 'deferred', lastRuntimeError: null};
+  }
+
+  async listMaintenanceCases(options: CompanyScopeOptions): Promise<MaintenanceQueue> {
+    assertCompanyScope(options.companyId);
+    return {configured: false, readiness: '连接实际服务后可派发维修任务。', autoDispatch: {enabled: false}, cases: []};
+  }
+
+  async setMaintenanceAutoDispatch(): Promise<AutoDispatchPolicy> {
+    throw new CommandApiError('SIMULATED_MODE', 409, '连接实际服务后可配置自动派工');
+  }
+
+  async setMaintenanceEvolution(): Promise<EvolutionState> {
+    throw new CommandApiError('SIMULATED_MODE', 409, '连接实际服务后可配置自进化');
+  }
+
+  async getMaintenanceCase(): Promise<MaintenanceCase> {
+    throw new CommandApiError('SIMULATED_MODE', 409, '演示数据中没有维修工单');
+  }
+
+  async createMaintenanceCase(): Promise<MaintenanceCase> {
+    throw new CommandApiError('SIMULATED_MODE', 409, '连接实际服务后可提交维修需求');
+  }
+
+  async startMaintenance(): Promise<MaintenanceCase> {
+    throw new CommandApiError('SIMULATED_MODE', 409, '连接实际服务后可派发维修任务');
+  }
+
+  async approveMaintenance(): Promise<MaintenanceCase> {
+    throw new CommandApiError('SIMULATED_MODE', 409, '连接实际服务后可批准候选版本');
+  }
+
+  async rejectMaintenance(): Promise<MaintenanceCase> {
+    throw new CommandApiError('SIMULATED_MODE', 409, '连接实际服务后可退回候选版本');
   }
 
   async listNotifications(_options: CompanyScopeOptions): Promise<NotificationsView> {

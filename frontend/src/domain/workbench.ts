@@ -9,6 +9,8 @@ export type MissionCommandResultState = 'draft' | 'active' | 'cancelled';
 export type CompanyState = 'active' | 'archived';
 
 export type EmployeeDraft = Readonly<{
+  managerId?: string;
+  standby?: boolean;
   id: string;
   displayName: string;
   role: string;
@@ -16,8 +18,11 @@ export type EmployeeDraft = Readonly<{
 }>;
 
 export type CompanySummaryView = Readonly<{
+  unlimitedTools?: boolean;
   id: string;
   name: string;
+  selfEvolution?: boolean;
+  mandate?: string;
   workspaceRoot: string;
   state: CompanyState;
   roster: ReadonlyArray<EmployeeDraft>;
@@ -60,9 +65,22 @@ export type CodexModelCatalogView = Readonly<{
   models: ReadonlyArray<CodexModelOptionView>;
 }>;
 
+export type EmployeeModelProvider = 'codex' | 'opencode';
+
+export type EmployeeModelCatalog = Readonly<{
+  defaultProvider: string;
+  defaultModel: string;
+  providers: ReadonlyArray<Readonly<{
+    provider: EmployeeModelProvider;
+    models: ReadonlyArray<CodexModelOptionView>;
+    unavailable?: string;
+  }>>;
+}>;
+
 export type OperatorInstructionState = 'pending' | 'applied' | 'rejected';
 
 export type OperatorInstructionView = Readonly<{
+ replies?: readonly string[];
   instructionId: string;
   missionId: string;
   taskId: string | null;
@@ -438,6 +456,8 @@ export type EmployeeStatusView = Readonly<{
 }>;
 
 export type EmployeeSummary = Readonly<{
+  recentTools?: ReadonlyArray<string>;
+  turnOutcome?: string;
   employeeId: string;
   displayName: string;
   role: string;

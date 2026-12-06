@@ -21,8 +21,9 @@ type CreateMissionRequest struct {
 }
 
 type MissionCommandRequest struct {
-	MissionID string `json:"missionId,omitempty"`
-	RequestID string `json:"requestId"`
+	Collaborative *bool  `json:"collaborative,omitempty"`
+	MissionID     string `json:"missionId,omitempty"`
+	RequestID     string `json:"requestId"`
 }
 
 type CreateOperatorInstructionRequest struct {
@@ -47,7 +48,8 @@ type OperatorInstructionReceipt struct {
 
 type CreateCompanyRequest struct {
 	organization.CompanyDraft
-	RequestID string `json:"requestId"`
+	RequestID     string `json:"requestId"`
+	SelfEvolution bool   `json:"selfEvolution,omitempty"`
 }
 
 type UpdateCompanyRequest struct {
@@ -107,11 +109,14 @@ type NotificationDispatchReceipt struct {
 }
 
 type CompanySummary struct {
-	ID            string                       `json:"id"`
-	Name          string                       `json:"name"`
-	WorkspaceRoot string                       `json:"workspaceRoot"`
-	State         string                       `json:"state"`
-	Roster        []organization.EmployeeDraft `json:"roster"`
+	UnlimitedTools bool                         `json:"unlimitedTools"`
+	ID             string                       `json:"id"`
+	Name           string                       `json:"name"`
+	WorkspaceRoot  string                       `json:"workspaceRoot"`
+	State          string                       `json:"state"`
+	Roster         []organization.EmployeeDraft `json:"roster"`
+	SelfEvolution  bool                         `json:"selfEvolution"`
+	Mandate        string                       `json:"mandate,omitempty"`
 }
 
 type CommandReceipt struct {
@@ -205,13 +210,26 @@ type RegisterMCPRequest struct {
 	RequestID        string   `json:"requestId"`
 }
 
+// MaxSkillImportRequestBytes bounds one SKILL.md import request: a 64 KiB
+// document plus up to 512 KiB of reference files, with JSON escaping headroom.
+const MaxSkillImportRequestBytes = 2 << 20
+
+// SkillReferenceUpload is one references/*.md file sent with a SKILL.md. It is
+// stored as a frozen snapshot and only ever read back as text.
+type SkillReferenceUpload struct {
+	Name string `json:"name"`
+	Body string `json:"body"`
+}
+
 type ImportSkillDocumentRequest struct {
-	PublisherScope string `json:"publisherScope"`
-	PackageID      string `json:"packageId"`
-	Revision       string `json:"revision"`
-	SourceRef      string `json:"sourceRef"`
-	Document       string `json:"document"`
-	RequestID      string `json:"requestId"`
+	PublisherScope string                 `json:"publisherScope"`
+	PackageID      string                 `json:"packageId"`
+	Revision       string                 `json:"revision"`
+	SourceRef      string                 `json:"sourceRef"`
+	Document       string                 `json:"document"`
+	ScriptsPresent bool                   `json:"scriptsPresent,omitempty"`
+	References     []SkillReferenceUpload `json:"references,omitempty"`
+	RequestID      string                 `json:"requestId"`
 }
 
 type SkillRevisionStatusRequest struct {

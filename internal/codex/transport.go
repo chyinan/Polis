@@ -2,6 +2,7 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -207,10 +208,12 @@ func (t TurnTimeouts) normalized() TurnTimeouts {
 }
 
 type TurnOptions struct {
-	Timeouts      TurnTimeouts
-	Policy        *TransportPolicy
-	Stop          <-chan struct{}
-	OuterDeadline time.Time
+	UnlimitedTools  bool
+	CompactionState func(context.Context) (json.RawMessage, error)
+	Timeouts        TurnTimeouts
+	Policy          *TransportPolicy
+	Stop            <-chan struct{}
+	OuterDeadline   time.Time
 	// ToolCallLimit is the explicitly authorized business limit. Zero means
 	// this generic transport caller has no business allowance; the absolute
 	// runtime safety cap still applies.

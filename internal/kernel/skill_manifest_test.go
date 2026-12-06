@@ -46,9 +46,17 @@ func TestParseSkillDocumentRejectsUnsafeFrontMatter(t *testing.T) {
 			}
 		})
 	}
-	_, err := ParseSkillDocument([]byte(strings.Repeat("a", maxManifestDocument+1)), false)
+	_, err := ParseSkillDocument([]byte(strings.Repeat("a", maxSkillDocument+1)), false)
 	if !errors.Is(err, core.TooLarge) {
 		t.Fatalf("oversized err = %v", err)
+	}
+	large := []byte("---\nname: large\n---\n" + strings.Repeat("a", 32*1024))
+	if _, err = ParseSkillDocument(large, false); err != nil {
+		t.Fatalf("32 KiB skill err = %v", err)
+	}
+	references := []SkillReferenceFile{{Name: "references/a.md", Body: []byte(strings.Repeat("a", maxSkillReferenceBytes+1))}}
+	if _, err = parseSkillDocument(large, false, references); !errors.Is(err, core.TooLarge) {
+		t.Fatalf("oversized reference err = %v", err)
 	}
 }
 

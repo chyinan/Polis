@@ -7,10 +7,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStopProofBindsSessionAndWaitsForExit(t *testing.T) {
-	p, e := Start("attempt-test", []string{"/bin/sleep", "60"}, nil)
+	if os.Getenv("POLIS_STOP_PROOF_CHILD") == "1" {
+		time.Sleep(time.Minute)
+		return
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, e := Start("attempt-test", []string{executable, "-test.run=^TestStopProofBindsSessionAndWaitsForExit$"}, append(os.Environ(), "POLIS_STOP_PROOF_CHILD=1"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -38,7 +47,7 @@ func TestNativeBundleRequiresCodeModeHost(t *testing.T) {
 	if e := os.WriteFile(binary, []byte("test"), 0700); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e := NativeArgs(binary, filepath.Join(root, "home"), ""); e == nil {
+	if _, e := NativeArgs(binary, filepath.Join(root, "home"), ""); e == nil {
 		t.Fatal("incomplete native package admitted")
 	}
 }
@@ -53,16 +62,13 @@ func TestNativeArgsTransportPoliciesAreExplicitlyDistinct(t *testing.T) {
 	if e := os.WriteFile(helper, []byte("helper"), 0700); e != nil {
 		t.Fatal(e)
 	}
-	_, disabledCapability, e := NativeArgsWithTransportPolicy(binary, filepath.Join(root, "disabled"), "", "", NativeTransportPolicyExplicitlyDisabled)
+	_, e := NativeArgsWithTransportPolicy(binary, filepath.Join(root, "disabled"), "", "", NativeTransportPolicyExplicitlyDisabled)
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, defaultCapability, e := NativeArgsWithTransportPolicy(binary, filepath.Join(root, "default"), "", "", NativeTransportPolicyNativeDefault)
+	_, e = NativeArgsWithTransportPolicy(binary, filepath.Join(root, "default"), "", "", NativeTransportPolicyNativeDefault)
 	if e != nil {
 		t.Fatal(e)
-	}
-	if disabledCapability == defaultCapability {
-		t.Fatal("explicitly disabled and native default policies share a capability digest")
 	}
 	disabled, e := os.ReadFile(filepath.Join(root, "disabled", "config.toml"))
 	if e != nil {
@@ -106,5 +112,27 @@ func TestIsolatedVerifierRejectsBaselineAndAcceptsValidNeighbor(t *testing.T) {
 	}
 	if _, e = os.Stat(filepath.Join(root, "escaped")); !os.IsNotExist(e) {
 		t.Fatal("unexpected external file")
+	}
+}
+
+func TestStopProofAfterNaturalExit(t *testing.T) {
+	if os.Getenv("POLIS_NATURAL_EXIT_TEST") == "1" {
+		return
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Start("natural-exit", []string{executable, "-test.run=^TestStopProofAfterNaturalExit$"}, append(os.Environ(), "POLIS_NATURAL_EXIT_TEST=1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := p.PID()
+	if err := p.WaitError(); err != nil {
+		t.Fatal(err)
+	}
+	proof, err := p.Stop()
+	if err != nil || !proof.For("natural-exit") || proof.PID() != pid {
+		t.Fatalf("original pid=%d, exited pid=%d, proof=%+v, error=%v", pid, p.PID(), proof, err)
 	}
 }

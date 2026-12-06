@@ -1,34 +1,72 @@
+/* pattern: Imperative Shell */
+
+/*
+ * Polis design tokens.
+ *
+ * Direction (spec/design-v0.4.5/ui/FRONTEND_SPEC.md §37): a restrained, professional
+ * workbench — low-saturation neutral canvas, white panels with light borders, one
+ * accent colour, clear type hierarchy. Accent ≠ success. System fonts only.
+ *
+ * Components read semantic tokens only. Change colours here, nowhere else.
+ */
+
 :root {
-  --bg: #ffffff;
-  --surface: #ffffff;
-  --surface-warm: #fafafa;
-  --fg: #0d0d0d;
-  --fg-2: #333333;
-  --muted: #666666;
-  --meta: #888888;
-  --border: rgba(0, 0, 0, 0.05);
-  --border-soft: var(--border);
-  --accent: #18E299;
-  --accent-on: #0d0d0d;
-  --accent-hover: #0fa76e;
-  --accent-active: color-mix(in oklab, var(--accent-hover), black 12%);
-  --success: #16a34a;
-  --warn: #c37d0d;
-  --danger: #d45656;
-  --font-display: "Inter", "Inter Fallback", system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
-  --font-body: "Inter", "Inter Fallback", system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
-  --font-mono: "Geist Mono", "Geist Mono Fallback", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
-  --text-xs: 12px;
-  --text-sm: 14px;
-  --text-base: 16px;
-  --text-lg: 18px;
-  --text-xl: 20px;
-  --text-2xl: 24px;
-  --text-3xl: 40px;
-  --text-4xl: 64px;
-  --leading-body: 1.5;
-  --leading-tight: 1.15;
-  --tracking-display: -0.02em;
+  color-scheme: light;
+
+  /* ---- Neutrals ---------------------------------------------------------- */
+  --canvas: #f5f6f8;          /* page background behind panels */
+  --surface: #ffffff;         /* panels, inputs, menus */
+  --surface-subtle: #f1f3f6;  /* nested blocks, hover rows, read-only fields */
+  --surface-hover: #eceff3;
+
+  --text: #17212b;            /* primary text, headings */
+  --text-2: #344150;          /* body copy, values */
+  --text-muted: #526171;      /* labels, secondary text (still readable) */
+  --text-subtle: #6b7785;     /* hints, timestamps */
+  --text-disabled: #98a2ae;
+
+  --divider: #e3e7ec;         /* decorative row separators */
+  --border: #dce2e8;          /* panel outlines */
+  --border-control: #b9c2cc;  /* inputs, selects, secondary buttons */
+  --border-control-hover: #7b8794;
+
+  /* ---- Accent: navigation, primary action, links. Not a status colour. ---- */
+  --accent: #264e73;
+  --accent-hover: #1f4263;
+  --accent-active: #183552;
+  --accent-subtle: #e9eff6;
+  --accent-text: #264e73;
+  --on-accent: #ffffff;
+
+  /* ---- Status: always paired with text or an icon. ------------------------ */
+  --success: #17623b;
+  --success-subtle: #e7f3ec;
+  --warning: #8a4b08;
+  --warning-subtle: #fbf1e3;
+  --danger: #b42318;
+  --danger-subtle: #fdecea;
+  --info: #245b9a;
+  --info-subtle: #eaf1fa;
+
+  /* ---- Type --------------------------------------------------------------- */
+  --font-sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, "Liberation Mono", monospace;
+
+  --text-xs: 12px;   /* badges, timestamps, counters */
+  --text-sm: 13px;   /* hints, secondary rows */
+  --text-md: 14px;   /* body, controls, table cells */
+  --text-lg: 16px;   /* section titles */
+  --text-xl: 20px;   /* sub-page headings, metric values */
+  --text-2xl: 24px;  /* page titles */
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  --leading-tight: 1.3;
+  --leading-body: 1.55;
+
+  /* ---- Space: one rhythm, 4px base. -------------------------------------- */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -37,48 +75,121 @@
   --space-6: 24px;
   --space-8: 32px;
   --space-12: 48px;
-  --section-y-desktop: 96px;
-  --section-y-tablet: 64px;
-  --section-y-phone: 48px;
-  --radius-sm: 8px;
-  --radius-md: 16px;
-  --radius-lg: 24px;
+
+  /* ---- Shape -------------------------------------------------------------- */
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --radius-dialog: 12px;
   --radius-pill: 9999px;
-  --elev-flat: none;
-  --elev-ring: 0 0 0 1px var(--border);
-  --elev-raised: 0 2px 4px rgba(0, 0, 0, 0.03);
-  --focus-ring: 0 0 0 2px var(--accent);
-  --motion-fast: 150ms;
-  --motion-base: 200ms;
+
+  --shadow-panel: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-popover: 0 8px 24px rgba(16, 24, 40, 0.12), 0 1px 3px rgba(16, 24, 40, 0.08);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+
+  /* ---- Controls ----------------------------------------------------------- */
+  --control-height: 36px;
+  --control-height-sm: 30px;
+
+  /* ---- Layout ------------------------------------------------------------- */
+  --sidebar-width: 232px;
+  --topbar-height: 52px;
+  --content-max: 1280px;
+  --content-gutter: 32px;
+
+  /* ---- Motion ------------------------------------------------------------- */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --container-max: 1200px;
-  --container-gutter-desktop: 32px;
-  --container-gutter-tablet: 24px;
-  --container-gutter-phone: 24px;
 }
 
+[data-theme="dark"] {
+  color-scheme: dark;
 
-/* Shared compatibility aliases for the read-only domain components. */
-:root {
-  --color-canvas: var(--bg);
+  --canvas: #0f1318;
+  --surface: #161b22;
+  --surface-subtle: #1c222b;
+  --surface-hover: #232a34;
+
+  --text: #e6eaee;
+  --text-2: #c9d1d9;
+  --text-muted: #9aa5b1;
+  --text-subtle: #808c99;
+  --text-disabled: #5d6874;
+
+  --divider: #242b34;
+  --border: #2b333d;
+  --border-control: #434e5a;
+  --border-control-hover: #6b7785;
+
+  --accent: #6f9bc8;
+  --accent-hover: #86acd3;
+  --accent-active: #9dbcdd;
+  --accent-subtle: #1b2a3a;
+  --accent-text: #8fb3d9;
+  --on-accent: #0f1318;
+
+  --success: #5bbf86;
+  --success-subtle: #14281d;
+  --warning: #e0a458;
+  --warning-subtle: #2d2213;
+  --danger: #f07a6f;
+  --danger-subtle: #321a18;
+  --info: #79a8e0;
+  --info-subtle: #16243a;
+
+  --shadow-panel: none;
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+/*
+ * Compatibility aliases. Older component CSS reads these names; they resolve to the
+ * semantic tokens above. Declared on both selectors so the dark theme re-resolves them.
+ * New CSS should use the semantic names directly.
+ */
+:root,
+[data-theme="dark"] {
+  --bg: var(--canvas);
+  --surface-warm: var(--surface-subtle);
+  --fg: var(--text);
+  --fg-2: var(--text-2);
+  --muted: var(--text-muted);
+  --meta: var(--text-subtle);
+  --border-soft: var(--divider);
+  --accent-on: var(--on-accent);
+  --warn: var(--warning);
+  --font-body: var(--font-sans);
+  --font-display: var(--font-sans);
+  --text-base: var(--text-md);
+  --text-3xl: var(--text-2xl);
+  --radius-sm: var(--radius-control);
+  --radius-md: var(--radius-panel);
+  --radius-lg: var(--radius-panel);
+  --elev-flat: none;
+  --elev-ring: 0 0 0 1px var(--border);
+  --elev-raised: var(--shadow-panel);
+  --container-max: var(--content-max);
+  --container-gutter-desktop: var(--content-gutter);
+  --container-gutter-tablet: 24px;
+  --container-gutter-phone: 16px;
+  --section-y-phone: 24px;
+
+  --color-canvas: var(--canvas);
   --color-surface: var(--surface);
-  --color-surface-subtle: var(--surface-warm);
-  --color-text: var(--fg);
-  --color-text-muted: var(--muted);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
   --color-accent: var(--accent);
-  --color-on-accent: var(--accent-on);
+  --color-on-accent: var(--on-accent);
   --color-border: var(--border);
-  --color-control-border: var(--border);
+  --color-control-border: var(--border-control);
   --color-focus: var(--accent);
   --color-success: var(--success);
-  --color-success-bg: color-mix(in oklab, var(--success) 10%, var(--surface));
-  --color-warning: var(--warn);
-  --color-warning-bg: color-mix(in oklab, var(--warn) 10%, var(--surface));
+  --color-success-bg: var(--success-subtle);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-subtle);
   --color-danger: var(--danger);
-  --color-danger-bg: color-mix(in oklab, var(--danger) 10%, var(--surface));
-  --color-info: var(--accent-hover);
-  --color-info-bg: color-mix(in oklab, var(--accent) 10%, var(--surface));
-  --radius-control: var(--radius-sm);
-  --radius-panel: var(--radius-md);
+  --color-danger-bg: var(--danger-subtle);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-subtle);
   --motion-duration: var(--motion-fast);
 }

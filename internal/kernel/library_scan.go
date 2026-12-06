@@ -55,7 +55,7 @@ func ReadSkillPackage(root, packageName string) (ScannedSkill, error) {
 	if !pathInside(cleaned, documentPath) {
 		return ScannedSkill{}, core.Denied
 	}
-	document, reason := readRegularFile(documentPath)
+	document, reason := readRegularFile(documentPath, maxSkillDocument)
 	if reason != "" {
 		return ScannedSkill{}, core.Malformed
 	}
@@ -86,7 +86,7 @@ func referenceFiles(skillDir string) ([]SkillReferenceFile, error) {
 		if linkErr != nil || link || !pathInside(skillDir, path) {
 			continue
 		}
-		body, reason := readRegularFile(path)
+		body, reason := readRegularFile(path, maxSkillReferenceBytes)
 		if reason == "too_large" {
 			return nil, core.TooLarge
 		}
@@ -181,7 +181,7 @@ func scanPackageDir(root, skillsDir string, scan *LibraryScan) error {
 			scan.Rejected = append(scan.Rejected, ScanRejection{SourceRef: source, Reason: "escape"})
 			continue
 		}
-		document, reason := readRegularFile(documentPath)
+		document, reason := readRegularFile(documentPath, maxSkillDocument)
 		if reason != "" {
 			scan.Rejected = append(scan.Rejected, ScanRejection{SourceRef: source, Reason: reason})
 			continue
@@ -224,7 +224,7 @@ func scanMCPDir(root, mcpDir string, scan *LibraryScan) error {
 			scan.Rejected = append(scan.Rejected, ScanRejection{SourceRef: source, Reason: "symlink"})
 			continue
 		}
-		document, reason := readRegularFile(documentPath)
+		document, reason := readRegularFile(documentPath, maxManifestDocument)
 		if reason != "" {
 			scan.Rejected = append(scan.Rejected, ScanRejection{SourceRef: source, Reason: reason})
 			continue
@@ -251,7 +251,7 @@ func isSymlink(path string) (bool, error) {
 	return info.Mode()&os.ModeSymlink != 0, nil
 }
 
-func readRegularFile(path string) ([]byte, string) {
+func readRegularFile(path string, limit int) ([]byte, string) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "missing"
@@ -265,14 +265,14 @@ func readRegularFile(path string) ([]byte, string) {
 	if !info.Mode().IsRegular() {
 		return nil, "not_regular"
 	}
-	if info.Size() > maxManifestDocument {
+	if info.Size() > int64(limit) {
 		return nil, "too_large"
 	}
 	document, err := os.ReadFile(path)
 	if err != nil {
 		return nil, "unreadable"
 	}
-	if len(document) > maxManifestDocument {
+	if len(document) > limit {
 		return nil, "too_large"
 	}
 	return document, ""

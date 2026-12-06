@@ -87,6 +87,7 @@ type ThreadStartOptions struct {
 }
 
 type TurnResult struct {
+	NativeSessionID       string
 	State                 string
 	Outcome               string
 	ToolCalls             int
@@ -106,16 +107,15 @@ type RuntimeStats struct {
 }
 
 type ExecutionProfile struct {
-	Model                            string
-	Effort                           string
-	Profile                          string
-	ToolCallLimit                    int
-	Purpose                          string
-	ExactSurfaceExecutionFingerprint string
-	ProductProviderL2Fingerprint     string
-	ExecutionEnvelope                string
-	ToolSurfaceQualification         string
-	TransportPolicy                  codex.TransportPolicy
+	Model         string
+	Effort        string
+	Profile       string
+	ToolCallLimit int
+	Purpose       string
+
+	ExecutionEnvelope        string
+	ToolSurfaceQualification string
+	TransportPolicy          codex.TransportPolicy
 }
 
 type Reservation struct {
@@ -137,7 +137,7 @@ func validateRuntimeBinding(authorization ExecutionAuthorization, mode string, p
 	if err := ValidateExecutionAuthorization(authorization); err != nil {
 		return err
 	}
-	if authorization.ProviderMode != mode || authorization.Model != profile.Model || authorization.Effort != profile.Effort || authorization.Profile != profile.Profile || authorization.Purpose != profile.Purpose || authorization.ToolCallLimit != profile.ToolCallLimit || authorization.ToolSurfaceDigest != surface.ManifestDigest || authorization.ToolSurfaceQualification != profile.ToolSurfaceQualification || authorization.ToolCount != surface.ToolCount || authorization.AggregateSchemaBytes != surface.AggregateSchemaBytes || authorization.AggregateSchemaDigest != surface.AggregateSchemaDigest || authorization.ExactSurfaceExecutionFingerprint != profile.ExactSurfaceExecutionFingerprint || authorization.ProductProviderL2Fingerprint != profile.ProductProviderL2Fingerprint || authorization.ExecutionEnvelope != profile.ExecutionEnvelope || authorization.TransportPolicyRevision != profile.TransportPolicy.Revision {
+	if authorization.ProviderMode != mode || authorization.Model != profile.Model || authorization.Effort != profile.Effort || authorization.Profile != profile.Profile || authorization.Purpose != profile.Purpose || authorization.ToolCallLimit != profile.ToolCallLimit || authorization.ToolSurfaceDigest != surface.ManifestDigest || authorization.ToolSurfaceQualification != profile.ToolSurfaceQualification || authorization.ToolCount != surface.ToolCount || authorization.AggregateSchemaBytes != surface.AggregateSchemaBytes || authorization.AggregateSchemaDigest != surface.AggregateSchemaDigest || authorization.ExecutionEnvelope != profile.ExecutionEnvelope || authorization.TransportPolicyRevision != profile.TransportPolicy.Revision {
 		return fmt.Errorf("execution authorization does not match selected provider runtime")
 	}
 	return nil
@@ -149,9 +149,4 @@ type Session interface {
 	StartThread(context.Context, ThreadStartOptions) (string, error)
 	Turn(context.Context, string, string, codex.TurnOptions, ToolHandler) (TurnResult, error)
 	Stop(context.Context) (runner.StopProof, error)
-}
-
-type ProductSurfaceDiagnosticSession interface {
-	Session
-	StartDiagnosticThread(context.Context, ThreadStartOptions) (string, error)
 }

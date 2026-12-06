@@ -2,7 +2,7 @@
 
 import {useEffect, useMemo, useState} from 'react';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {BrowserRouter, Navigate, Route, Routes} from 'react-router-dom';
+import {BrowserRouter, Navigate, Route, Routes, useLocation, useMatch, useNavigate} from 'react-router-dom';
 import {useActivityStream, useCompanyOverview} from '../data/workbench-query';
 import {AppShell} from '../components/workbench-shell/AppShell';
 import {FixtureWorkbenchApi, FIXTURE_COMPANY_ID} from '../data/fixture-workbench-api';
@@ -10,13 +10,18 @@ import {RealWorkbenchApi} from '../data/real-workbench-api';
 import type {ActivityStreamStatus, WorkbenchApi} from '../data/workbench-api';
 import type {EmployeeDraft, Freshness} from '../domain/workbench';
 import {labelErrorMessage} from '../domain/display-labels';
+import {evolutionRoster} from '../domain/maintenance';
 import {getDesktopRuntime, isDesktopHost, listenForDesktopEvent, openDesktopLogs, quitDesktop, requestQuit, restartLocalServices, setLastCompany, type DesktopRuntimeSnapshot} from '../lib/desktop-bridge';
 import {ActivityPage} from '../pages/ActivityPage';
 import {CompanyOverviewPage} from '../pages/CompanyOverviewPage';
-import {CollaborationPage, DecisionsPage, EmployeesPage, EvidencePage, MissionPage, OperationsPage, OrgChartPage, ResourcesPage, SettingsPage, TaskPage} from '../pages/WorkbenchPages';
-import {FeedbackPage, GroupResourcesPage, GroupSettingsPage} from '../pages/CurrentScopePages';
+import {CompanyPurposeField} from '../components/company-purpose-field/CompanyPurposeField';
+import {SettingsPage} from '../pages/SettingsPage';
+import {CollaborationPage, DecisionsPage, EvidencePage, FeedbackPage, MissionPage, OperationsPage, ResourcesPage} from '../pages/OperationsPages';
+import {EmployeesPage, OrgChartPage, TaskPage} from '../pages/TeamPages';
 import {NotificationSettingsPage} from '../pages/NotificationSettingsPage';
-import {GroupOverviewPage, NewCompanyPage} from '../pages/GroupPages';
+import {GroupOverviewPage, GroupResourcesPage, GroupSettingsPage, NewCompanyPage} from '../pages/GroupPages';
+import {DemoApp} from '../demo/DemoApp';
+import {enterDemo, isDemoRequested} from '../demo/demo-entry';
 import styles from './app.module.css';
 
 const queryClient = new QueryClient();
@@ -29,6 +34,7 @@ function NotAvailablePage() {
 }
 
 export function App() {
+  if (isDemoRequested()) return <DemoApp />;
   if (isDesktopHost()) return <DesktopRuntimeGate />;
   const companyId = browserApi.mode === 'real' ? import.meta.env.VITE_WORKBENCH_COMPANY_ID ?? null : FIXTURE_COMPANY_ID;
   return (
@@ -40,8 +46,19 @@ export function App() {
   );
 }
 
-function WorkbenchRuntime({api, companyId}: Readonly<{api: WorkbenchApi; companyId: string}>) {
+function WorkbenchRuntime({api, companyId: initialCompanyId}: Readonly<{api: WorkbenchApi; companyId: string}>) {
+  const matchedCompany = useMatch("/companies/:companyId/*");
+  const location = useLocation();
+  const [lastCompany, setCurrentCompany] = useState(initialCompanyId);
+  const routeCompany = matchedCompany?.params.companyId;
+  const companyId = routeCompany ?? lastCompany;
   const overviewQuery = useCompanyOverview(api, companyId);
+  const verifiedCompany = overviewQuery.data?.company.companyId;
+  useEffect(() => {
+    if (!routeCompany || routeCompany !== verifiedCompany || routeCompany === lastCompany) return;
+    setCurrentCompany(routeCompany);
+    if (isDesktopHost() && api.mode === 'real') void setLastCompany(routeCompany).catch(() => undefined);
+  }, [api.mode, routeCompany, lastCompany, verifiedCompany]);
   const meta = overviewQuery.data?.meta ?? null;
   const streamStatus = useActivityStream(api, companyId, meta?.snapshotCursor ?? null);
   const companyName = overviewQuery.data?.company.name ?? '当前公司';
@@ -49,14 +66,15 @@ function WorkbenchRuntime({api, companyId}: Readonly<{api: WorkbenchApi; company
   const shellFreshness = freshnessFromStream(freshness, streamStatus);
   const dataMode = meta?.dataMode ?? api.mode;
   return (
-    <AppShell companyId={companyId} companyName={companyName} dataMode={dataMode} freshness={shellFreshness} observedAt={meta?.observedAt ?? null} recoveryState={meta?.recoveryState ?? 'unknown'} streamStatus={streamStatus}>
+    <AppShell attentionCount={overviewQuery.data?.attention.length ?? 0} companyId={companyId} companyName={companyName} dataMode={dataMode} freshness={shellFreshness} observedAt={meta?.observedAt ?? null} recoveryState={meta?.recoveryState ?? 'unknown'} streamStatus={streamStatus}>
       <Routes>
         <Route element={<Navigate replace to={`/companies/${companyId}/overview`} />} path="/" />
         <Route element={<CompanyOverviewPage api={api} companyId={companyId} />} path="/companies/:companyId/overview" />
         <Route element={<ActivityPage api={api} companyId={companyId} snapshotCursor={meta?.snapshotCursor ?? null} streamStatus={streamStatus} />} path="/companies/:companyId/activity" />
         <Route element={<CollaborationPage api={api} companyId={companyId} />} path="/companies/:companyId/collaboration" />
         <Route element={<OperationsPage api={api} companyId={companyId} />} path="/companies/:companyId/operations" />
-        <Route element={<MissionPage api={api} companyId={companyId} />} path="/companies/:companyId/mission" />
+        <Route element={<Navigate replace to={{pathname: `/companies/${encodeURIComponent(companyId)}/mission`, search: location.search}} />} path="/companies/:companyId/maintenance" />
+        <Route element={<MissionPage key={companyId} api={api} companyId={companyId} />} path="/companies/:companyId/mission" />
         <Route element={<TaskPage api={api} companyId={companyId} />} path="/companies/:companyId/tasks" />
         <Route element={<EmployeesPage api={api} companyId={companyId} />} path="/companies/:companyId/employees" />
         <Route element={<OrgChartPage api={api} companyId={companyId} />} path="/companies/:companyId/org-chart" />
@@ -68,7 +86,7 @@ function WorkbenchRuntime({api, companyId}: Readonly<{api: WorkbenchApi; company
         <Route element={<SettingsPage api={api} companyId={companyId} />} path="/companies/:companyId/settings" />
         <Route element={<GroupOverviewPage api={api} companyId={companyId} />} path="/group/overview" />
         <Route element={<NewCompanyPage api={api} />} path="/group/new-company" />
-        <Route element={<GroupResourcesPage api={api} companyId={companyId} />} path="/group/resources" />
+        <Route element={<GroupResourcesPage api={api} />} path="/group/resources" />
         <Route element={<GroupSettingsPage api={api} companyId={companyId} />} path="/group/settings" />
         <Route element={<NotAvailablePage />} path="*" />
       </Routes>
@@ -161,30 +179,32 @@ function DesktopStartupPage({runtime}: Readonly<{runtime: DesktopRuntimeSnapshot
     ['AI 运行时', runtime.provider.state === 'ready' ? 'ready' : runtime.provider.auth_state],
     ['事件流', runtime.event_stream.state],
   ];
-  return <main className={styles.desktopGate}><p className={styles.eyebrow}>POLIS DESKTOP / 启动</p><h1>正在准备 Polis</h1><p className={styles.desktopGateLead}>{startupStageLabel(runtime?.startup_stage ?? 'starting_database')}</p><div className={styles.desktopStatusList}>{rows.map(([label, state]) => <div className={styles.desktopStatusRow} key={label}><span>{label}</span><strong data-state={state}>{desktopStateLabel(state)}</strong></div>)}</div>{runtime?.provider.reason ? <p className={styles.formHint}>{labelErrorMessage(runtime.provider.reason)}</p> : null}<p className={styles.desktopGateMeta}>{runtime?.data_root ?? '正在解析本地数据目录'}</p></main>;
+  return <main className={styles.desktopGate}><p className={styles.eyebrow}>启动</p><h1>正在准备 Polis</h1><p className={styles.desktopGateLead}>{startupStageLabel(runtime?.startup_stage ?? 'starting_database')}</p><div className={styles.desktopStatusList}>{rows.map(([label, state]) => <div className={styles.desktopStatusRow} key={label}><span>{label}</span><strong data-state={state}>{desktopStateLabel(state)}</strong></div>)}</div>{runtime?.provider.reason ? <p className={styles.formHint}>{labelErrorMessage(runtime.provider.reason)}</p> : null}<p className={styles.desktopGateMeta}>{runtime?.data_root ?? '正在解析本地数据目录'}</p></main>;
 }
 
 function DesktopFailurePage({message, onRetry, onOpenLogs}: Readonly<{message: string; onRetry: () => void; onOpenLogs: () => void}>) {
-  return <main className={styles.desktopGate}><p className={styles.eyebrow}>POLIS DESKTOP / 诊断</p><h1>本地服务启动失败</h1><p className={styles.desktopGateLead}>{labelErrorMessage(message)}</p><div className={styles.wizardActions}><button className={styles.commandButton} onClick={onRetry} type="button">重试</button><button className={styles.textButton} onClick={onOpenLogs} type="button">打开诊断日志</button></div></main>;
+  return <main className={styles.desktopGate}><p className={styles.eyebrow}>诊断</p><h1>本地服务启动失败</h1><p className={styles.desktopGateLead}>{labelErrorMessage(message)}</p><div className={styles.wizardActions}><button className={styles.commandButton} onClick={onRetry} type="button">重试</button><button className={styles.textButton} onClick={onOpenLogs} type="button">打开诊断日志</button><button className={styles.textButton} onClick={enterDemo} type="button">进入演示模式</button></div></main>;
 }
 
 function DesktopFirstRunWizard({api, runtime, onComplete}: Readonly<{api: WorkbenchApi; runtime: DesktopRuntimeSnapshot; onComplete: (runtime: DesktopRuntimeSnapshot) => void}>) {
+  const [selfEvolution, setSelfEvolution] = useState(false);
+  const navigate = useNavigate();
   const [name, setName] = useState('');
   const [workspaceRoot, setWorkspaceRoot] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const companyId = useMemo(() => slugify(name), [name]);
+  const companyId = useMemo(() => selfEvolution && name.trim() === 'Polis 自进化公司' ? 'polis-evolution' : slugify(name), [name, selfEvolution]);
+  const effectiveWorkspaceRoot = workspaceRoot.trim() || (selfEvolution ? '.' : '');
   const validationError = useMemo(() => {
     const trimmedName = name.trim();
-    const trimmedRoot = workspaceRoot.trim();
     if (trimmedName === '') return '请填写公司名称';
     if (trimmedName.length > 200) return '公司名称不能超过 200 个字符';
     if (companyId === '') return '无法从公司名称生成有效的公司 ID，请使用包含字母或数字的名称';
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(companyId)) return '公司 ID 格式无效，请调整公司名称';
-    if (trimmedRoot === '') return '请填写工作区 / 项目目录';
-    if (trimmedRoot.length > 1024) return '工作区目录不能超过 1024 个字符';
+    if (effectiveWorkspaceRoot === '') return '请填写工作区 / 项目目录';
+    if (effectiveWorkspaceRoot.length > 1024) return '工作区目录不能超过 1024 个字符';
     return null;
-  }, [companyId, name, workspaceRoot]);
+  }, [companyId, name, effectiveWorkspaceRoot]);
 
   async function createCompany(): Promise<void> {
     if (validationError !== null) {
@@ -195,9 +215,10 @@ function DesktopFirstRunWizard({api, runtime, onComplete}: Readonly<{api: Workbe
     setError(null);
     try {
       const trimmedName = name.trim();
-      const trimmedRoot = workspaceRoot.trim();
-      const receipt = await api.createCompany({id: companyId, name: trimmedName, workspaceRoot: trimmedRoot, roster: desktopRoster, requestId: `desktop-company-${companyId}-${Date.now()}`});
+      const roster = selfEvolution ? evolutionRoster(desktopRoster) : desktopRoster;
+      const receipt = await api.createCompany({id: companyId, name: trimmedName, workspaceRoot: effectiveWorkspaceRoot, roster, selfEvolution, requestId: crypto.randomUUID()});
       await setLastCompany(receipt.targetId);
+      if (selfEvolution) navigate(`/companies/${encodeURIComponent(receipt.targetId)}/mission`, {replace: true});
       onComplete({...runtime, first_run_required: false, last_company_id: receipt.targetId});
     } catch (createError) {
       setError(createError instanceof Error ? labelErrorMessage(createError.message) : '创建公司失败');
@@ -205,14 +226,39 @@ function DesktopFirstRunWizard({api, runtime, onComplete}: Readonly<{api: Workbe
       setSubmitting(false);
     }
   }
-  return <main className={styles.desktopGate}><p className={styles.eyebrow}>POLIS DESKTOP / 首次设置</p><h1>欢迎使用 Polis</h1><p className={styles.desktopGateLead}>本地数据库和 Polis 运行时已准备好。完成一次配置后，之后双击即可恢复上次公司。</p><section className={styles.desktopWizardCard}><div className={styles.desktopStatusList}><div className={styles.desktopStatusRow}><span>PostgreSQL</span><strong data-state={runtime.database.state}>{desktopStateLabel(runtime.database.state)}</strong></div><div className={styles.desktopStatusRow}><span>Polis 运行时</span><strong data-state={runtime.backend.state}>{desktopStateLabel(runtime.backend.state)}</strong></div><div className={styles.desktopStatusRow}><span>AI 运行时</span><strong data-state={runtime.provider.state}>{runtime.provider.state === 'ready' ? '已就绪' : '需要设置'}</strong></div></div><label className={styles.formLabel}>公司名称<input className={styles.formField} value={name} onChange={event => setName(event.target.value)} placeholder="例如：内容实验室" /></label><label className={styles.formLabel}>工作区 / 项目目录<input className={styles.formField} value={workspaceRoot} onChange={event => setWorkspaceRoot(event.target.value)} placeholder="例如：C:\\workspace\\content-lab" /></label><p className={styles.formHint}>将自动生成公司 ID：{companyId || '（等待输入有效名称）'}。使用当前产品固定角色模板：规划、后端、前端、审查。不会执行 SQL，也不会发起真实模型业务。</p><p className={styles.formHint}>公司创建后，可在公司设置 → 能力中配置技能与 MCP 绑定。</p>{error ? <p className={styles.formError} role="alert">{error}</p> : null}<div className={styles.wizardActions}><button className={styles.commandButton} disabled={submitting} onClick={() => { void createCompany(); }} type="button">{submitting ? '正在创建…' : '创建公司并进入工作台'}</button></div></section></main>;
+  function selectPurpose(dedicated: boolean) {
+    setSelfEvolution(dedicated);
+    if (dedicated && !name.trim()) setName('Polis 自进化公司');
+    if (!dedicated && name === 'Polis 自进化公司') setName('');
+  }
+
+  return <main className={styles.desktopGate}>
+    <p className={styles.eyebrow}>首次设置</p><h1>欢迎使用 Polis</h1>
+    <p className={styles.desktopGateLead}>创建第一家公司后，下次打开会直接回到这里。</p>
+    <section className={styles.desktopWizardCard}>
+      <div className={styles.desktopStatusList}>
+        <div className={styles.desktopStatusRow}><span>PostgreSQL</span><strong data-state={runtime.database.state}>{desktopStateLabel(runtime.database.state)}</strong></div>
+        <div className={styles.desktopStatusRow}><span>Polis 运行时</span><strong data-state={runtime.backend.state}>{desktopStateLabel(runtime.backend.state)}</strong></div>
+        <div className={styles.desktopStatusRow}><span>AI 运行时</span><strong data-state={runtime.provider.state}>{runtime.provider.state === 'ready' ? '已就绪' : '需要设置'}</strong></div>
+      </div>
+      <CompanyPurposeField selfEvolution={selfEvolution} canCreateOwner disabled={submitting} onChange={selectPurpose} />
+      <label className={styles.formLabel}>公司名称<input className={styles.formField} value={name} onChange={event => setName(event.target.value)} placeholder="例如：内容实验室" /></label>
+      {!selfEvolution && <label className={styles.formLabel}>工作区 / 项目目录<input className={styles.formField} value={workspaceRoot} onChange={event => setWorkspaceRoot(event.target.value)} placeholder="例如：C:\workspace\content-lab" /></label>}
+      <p className={styles.formHint}>公司 ID：{companyId || '（输入名称后生成）'} · 默认员工：规划、后端、前端、审查</p>
+      {error && <p className={styles.formError} role="alert">{error}</p>}
+      <div className={styles.wizardActions}>
+        <button className={styles.commandButton} disabled={submitting} onClick={() => { void createCompany(); }} type="button">{submitting ? '正在创建…' : '创建公司并进入工作台'}</button>
+        <button className={styles.textButton} onClick={enterDemo} type="button">先看演示</button>
+      </div>
+    </section>
+  </main>;
 }
 
 const desktopRoster: ReadonlyArray<EmployeeDraft> = [
-  {id: 'emp-planning', displayName: '规划工程师', role: 'planning', modelProfile: 'deterministic/fake'},
-  {id: 'emp-backend', displayName: '后端工程师', role: 'backend', modelProfile: 'deterministic/fake'},
-  {id: 'emp-frontend', displayName: '前端工程师', role: 'frontend', modelProfile: 'deterministic/fake'},
-  {id: 'emp-review', displayName: '审查员', role: 'review', modelProfile: 'deterministic/fake'},
+  {id: 'emp-planning', standby: true, displayName: '规划工程师', role: 'planning', modelProfile: 'company-default'},
+  {id: 'emp-backend', displayName: '后端工程师', role: 'backend', modelProfile: 'company-default'},
+  {id: 'emp-frontend', displayName: '前端工程师', role: 'frontend', modelProfile: 'company-default'},
+  {id: 'emp-review', standby: true, displayName: '审查员', role: 'review', modelProfile: 'company-default'},
 ];
 
 function slugify(value: string): string {
@@ -247,5 +293,5 @@ function freshnessFromStream(freshness: Freshness, streamStatus: ActivityStreamS
 }
 
 function RealModeSetupPage() {
-    return <div className={styles.notAvailable}><div className={styles.notAvailableCode}>实时数据模式 / 需要作用域</div><h1>尚未配置公司作用域</h1><p>实时工作台需要通过 VITE_WORKBENCH_COMPANY_ID 明确指定公司；不会把示例公司的 ID 冒充成实时作用域。</p></div>;
+  return <div className={styles.notAvailable}><div className={styles.notAvailableCode}>浏览器模式</div><h1>没有连接到公司</h1><p>在浏览器里打开实时工作台，需要在 frontend/.env.local 里设置 VITE_WORKBENCH_COMPANY_ID。不连后端也可以直接看演示。</p><div className={styles.wizardActions}><button className={styles.commandButton} onClick={enterDemo} type="button">进入演示模式</button></div></div>;
 }

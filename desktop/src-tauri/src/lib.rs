@@ -2,8 +2,9 @@
 
 mod commands;
 mod core;
+mod maintenance_source;
+mod maintenance_versions;
 mod process;
-mod provider_manifest;
 mod supervisor;
 
 use supervisor::SupervisorState;
@@ -11,13 +12,19 @@ use tauri::{Emitter, Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let builder = tauri::Builder::default();
+    // Custom data roots are independent desktops; each root has its own supervisor lock.
+    let builder = if std::env::var_os("POLIS_DESKTOP_DATA_ROOT").is_none() {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
         }))
+    } else {
+        builder
+    };
+    let builder = builder
         .invoke_handler(tauri::generate_handler![
             commands::get_desktop_runtime,
             commands::recheck_provider,
@@ -27,6 +34,8 @@ pub fn run() {
             commands::quit_app,
             commands::open_logs,
             commands::diagnostic_summary,
+            maintenance_versions::maintenance_version_available,
+            maintenance_versions::run_maintenance_version,
         ])
         .setup(|app| {
             let root = if let Ok(test_root) = std::env::var("POLIS_DESKTOP_DATA_ROOT") {

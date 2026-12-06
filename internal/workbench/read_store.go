@@ -64,8 +64,8 @@ func (s *PostgresReadStore) ensureSchema(ctx context.Context) error {
 	if err := s.pool.QueryRow(ctx, "SELECT COALESCE(max(version_id),0) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
 		return err
 	}
-	if version != 17 {
-		return fmt.Errorf("workbench read store requires schema 17, got %d", version)
+	if version != 27 {
+		return fmt.Errorf("workbench read store requires schema 27, got %d", version)
 	}
 	return nil
 }
@@ -222,8 +222,8 @@ func (s *PostgresReadStore) ListOperatorInstructions(ctx context.Context, compan
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT id,mission_id,task_id,employee_id,content,state,created_at
-FROM operator_instructions WHERE company_id=$1 ORDER BY created_at DESC,id DESC`, companyID)
+	rows, err := tx.Query(ctx, `SELECT id,mission_id,task_id,employee_id,content,state,created_at,ARRAY(SELECT e.display_name||' · '||r.reply FROM instruction_replies r JOIN employees e ON e.company_id=r.company_id AND e.id=r.employee_id WHERE r.company_id=i.company_id AND r.instruction_id=i.id ORDER BY r.received_at)
+FROM operator_instructions i WHERE company_id=$1 ORDER BY created_at DESC,id DESC`, companyID)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +233,7 @@ FROM operator_instructions WHERE company_id=$1 ORDER BY created_at DESC,id DESC`
 		var item OperatorInstructionView
 		var taskID, employeeID *string
 		var createdAt time.Time
-		if err = rows.Scan(&item.InstructionID, &item.MissionID, &taskID, &employeeID, &item.Content, &item.State, &createdAt); err != nil {
+		if err = rows.Scan(&item.InstructionID, &item.MissionID, &taskID, &employeeID, &item.Content, &item.State, &createdAt, &item.Replies); err != nil {
 			return nil, err
 		}
 		item.TaskID = taskID
@@ -408,8 +408,7 @@ func (s *PostgresReadStore) GetOperations(ctx context.Context, companyID string)
 }
 
 // HasActiveWork is used only for the desktop graceful-quit guard. It reads
-// authoritative Mission/WorkerSession state in one snapshot and never mutates
-// product state.
+// missions, worker sessions and isolated version trials in one snapshot.
 func (s *PostgresReadStore) HasActiveWork(ctx context.Context) (bool, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -421,6 +420,8 @@ func (s *PostgresReadStore) HasActiveWork(ctx context.Context) (bool, error) {
 		SELECT 1 FROM missions WHERE state IN ('active','paused')
 		UNION ALL
 		SELECT 1 FROM worker_sessions WHERE state <> 'stopped'
+		UNION ALL
+		SELECT 1 FROM maintenance_cases WHERE trial_status='testing' AND trial_lease_until>now()
 	)`).Scan(&active); err != nil {
 		return false, err
 	}
@@ -440,7 +441,7 @@ func (s *PostgresReadStore) ListNotifications(ctx context.Context, companyID str
 	}
 	defer tx.Rollback(ctx)
 	view := NotificationsView{Routes: []NotificationRouteView{}, Deliveries: []NotificationDeliveryView{}}
-	routes, err := tx.Query(ctx, `SELECT id,adapter,enabled,destination,status,config FROM notification_routes WHERE company_id=$1 ORDER BY id`, companyID)
+	routes, err := tx.Query(ctx, `SELECT id,adapter,enabled,destination,status,config || jsonb_build_object('liaisonState',liaison_state) FROM notification_routes WHERE company_id=$1 ORDER BY id`, companyID)
 	if err != nil {
 		return NotificationsView{}, err
 	}
@@ -463,7 +464,7 @@ func (s *PostgresReadStore) ListNotifications(ctx context.Context, companyID str
 	if err = routes.Err(); err != nil {
 		return NotificationsView{}, err
 	}
-	if err = tx.QueryRow(ctx, `SELECT count(*) FROM notification_intents WHERE company_id=$1 AND state='pending'`, companyID).Scan(&view.PendingIntentCount); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM notification_intents WHERE company_id=$1 AND state='pending' AND digest_id IS NULL`, companyID).Scan(&view.PendingIntentCount); err != nil {
 		return NotificationsView{}, err
 	}
 	deliveries, err := tx.Query(ctx, `SELECT id,intent_id,adapter,state,error_code,created_at FROM notification_deliveries WHERE company_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`, companyID)
@@ -582,6 +583,7 @@ type missionRow struct {
 }
 
 type taskRow struct {
+	FlowPhase  string
 	ID         string
 	MissionID  string
 	Owner      string
@@ -591,6 +593,7 @@ type taskRow struct {
 }
 
 type employeeRow struct {
+	Name, Role   string
 	ID           string
 	Epoch        int64
 	SessionID    string
@@ -599,6 +602,8 @@ type employeeRow struct {
 	Profile      string
 	SessionEpoch int64
 	ToolLimit    int64
+	RecentTools  []string
+	TurnOutcome  string
 	ToolUsed     int64
 }
 
@@ -642,11 +647,13 @@ type checkpointRow struct {
 	SessionID         string
 	SessionState      string
 	SessionEpoch      int64
+	SessionGeneration int64
 	Digest            string
 	Data              []byte
 	ArtifactID        string
 	Kind              string
 	WorkspaceRevision int64
+	Superseded        bool
 }
 
 type checkpointPayload struct {
@@ -798,6 +805,36 @@ LIMIT 1`, companyID).Scan(&mission.ID, &mission.Title, &mission.Goal, &mission.S
 	if workspaceRoot != "" {
 		description = "workspace root configured: " + workspaceRoot
 	}
+	verified := 0
+	for _, t := range tasks {
+		if t.Kind != "compat" || t.State == "cancelled" {
+			continue
+		}
+		state := "upcoming"
+		switch t.State {
+		case "completed":
+			state = "verified"
+			verified++
+		case "blocked":
+			state = "blocked"
+		case "working", "candidate":
+			state = "current"
+		}
+		owner := t.Owner
+		for _, person := range employeeViews {
+			if person.EmployeeID == t.Owner {
+				owner = person.DisplayName
+				break
+			}
+		}
+		label := reportingTaskTitle(t.FlowPhase, "完成任务") + " · " + owner
+		missionView.Milestones = append(missionView.Milestones, Milestone{ID: t.ID, Label: label, State: state})
+		if state == "current" {
+			missionView.NextMilestone = label
+		}
+	}
+	missionView.VerifiedMilestones = fmt.Sprint(verified)
+	missionView.MilestoneTotal = fmt.Sprint(len(missionView.Milestones))
 	return CompanyOverviewView{Meta: meta, Company: CompanyView{CompanyID: companyID, Name: firstNonEmpty(companyName, companyID), Description: description}, Mission: missionView, Team: team, Employees: employeeViews, Tasks: taskViews, Obligations: obligationViews, Artifacts: artifactViews, Checkpoints: checkpointViews, Resources: resources, Attention: attention, RecentActivity: recentActivity}, nil
 }
 
@@ -805,7 +842,7 @@ func readTasks(ctx context.Context, tx pgx.Tx, companyID, missionID string) ([]t
 	if missionID == "unavailable" {
 		return []taskRow{}, nil
 	}
-	rows, err := tx.Query(ctx, "SELECT id,mission_id,owner,kind,state,generation FROM tasks WHERE company_id=$1 AND mission_id=$2 ORDER BY id", companyID, missionID)
+	rows, err := tx.Query(ctx, "SELECT id,mission_id,owner,kind,state,generation,flow_phase FROM tasks WHERE company_id=$1 AND mission_id=$2 ORDER BY CASE flow_phase WHEN 'plan' THEN 0 WHEN 'impact' THEN 2 WHEN 'acceptance' THEN 3 WHEN 'review' THEN 4 ELSE 1 END,generation,id", companyID, missionID)
 	if err != nil {
 		return nil, err
 	}
@@ -813,7 +850,7 @@ func readTasks(ctx context.Context, tx pgx.Tx, companyID, missionID string) ([]t
 	items := make([]taskRow, 0)
 	for rows.Next() {
 		var item taskRow
-		if err := rows.Scan(&item.ID, &item.MissionID, &item.Owner, &item.Kind, &item.State, &item.Generation); err != nil {
+		if err := rows.Scan(&item.ID, &item.MissionID, &item.Owner, &item.Kind, &item.State, &item.Generation, &item.FlowPhase); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -822,17 +859,17 @@ func readTasks(ctx context.Context, tx pgx.Tx, companyID, missionID string) ([]t
 }
 
 func readEmployees(ctx context.Context, tx pgx.Tx, companyID string) ([]employeeRow, error) {
-	rows, err := tx.Query(ctx, `SELECT e.id,e.epoch,
+	rows, err := tx.Query(ctx, `SELECT e.display_name,e.role_name,e.id,e.epoch,
 COALESCE(ws.id,''),COALESCE(ws.task_id,''),COALESCE(ws.state,''),COALESCE(ws.profile,''),
-COALESCE(ws.epoch,e.epoch),COALESCE(ws.tool_call_limit,0),COALESCE(ws.tool_calls_used,0)
+COALESCE(ws.epoch,e.epoch),COALESCE(ws.tool_call_limit,0),COALESCE(ws.tool_calls_used,0),COALESCE(ws.recent_tools,'{}'),COALESCE((SELECT o.data->>'outcome' FROM worker_observations o WHERE o.company_id=e.company_id AND o.session_id=ws.id AND o.reason='provider_terminal' LIMIT 1),'')
 FROM employees e
 LEFT JOIN LATERAL (
-  SELECT id,task_id,state,profile,epoch,tool_call_limit,tool_calls_used
+  SELECT id,task_id,state,profile,epoch,tool_call_limit,tool_calls_used,recent_tools
   FROM worker_sessions
   WHERE company_id=e.company_id AND employee_id=e.id
   ORDER BY (state!='stopped') DESC,epoch DESC,id DESC LIMIT 1
 ) ws ON true
-WHERE e.company_id=$1 ORDER BY e.id`, companyID)
+WHERE e.company_id=$1 AND e.enabled ORDER BY e.id`, companyID)
 	if err != nil {
 		return nil, err
 	}
@@ -840,7 +877,7 @@ WHERE e.company_id=$1 ORDER BY e.id`, companyID)
 	items := make([]employeeRow, 0)
 	for rows.Next() {
 		var item employeeRow
-		if err := rows.Scan(&item.ID, &item.Epoch, &item.SessionID, &item.SessionTask, &item.SessionState, &item.Profile, &item.SessionEpoch, &item.ToolLimit, &item.ToolUsed); err != nil {
+		if err := rows.Scan(&item.Name, &item.Role, &item.ID, &item.Epoch, &item.SessionID, &item.SessionTask, &item.SessionState, &item.Profile, &item.SessionEpoch, &item.ToolLimit, &item.ToolUsed, &item.RecentTools, &item.TurnOutcome); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -945,7 +982,7 @@ func readCheckpoints(ctx context.Context, tx pgx.Tx, companyID, missionID string
 		return []checkpointRow{}, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT c.id,s.task_id,s.employee_id,c.session_id,s.state,s.epoch,c.digest,c.data::text,
-COALESCE(product_aq.artifact_id,legacy_aq.artifact_id,'')
+COALESCE(product_aq.artifact_id,legacy_aq.artifact_id,''),s.generation
 FROM worker_checkpoints c
 JOIN worker_sessions s ON s.company_id=c.company_id AND s.id=c.session_id
 JOIN tasks t ON t.company_id=s.company_id AND t.id=s.task_id
@@ -960,7 +997,7 @@ ORDER BY s.task_id,s.epoch DESC,c.id DESC`, companyID, missionID)
 	rowsByTask := make(map[string][]checkpointRow)
 	for rows.Next() {
 		var item checkpointRow
-		if err := rows.Scan(&item.ID, &item.TaskID, &item.EmployeeID, &item.SessionID, &item.SessionState, &item.SessionEpoch, &item.Digest, &item.Data, &item.ArtifactID); err != nil {
+		if err := rows.Scan(&item.ID, &item.TaskID, &item.EmployeeID, &item.SessionID, &item.SessionState, &item.SessionEpoch, &item.Digest, &item.Data, &item.ArtifactID, &item.SessionGeneration); err != nil {
 			return nil, err
 		}
 		var payload checkpointPayload
@@ -968,6 +1005,7 @@ ORDER BY s.task_id,s.epoch DESC,c.id DESC`, companyID, missionID)
 			return nil, fmt.Errorf("checkpoint %s has invalid data: %w", item.ID, err)
 		}
 		item.Kind = payload.Kind
+		item.Superseded = payload.supersededQualification()
 		item.WorkspaceRevision = payload.WorkspaceRevision
 		rowsByTask[item.TaskID] = append(rowsByTask[item.TaskID], item)
 	}
@@ -988,6 +1026,10 @@ ORDER BY s.task_id,s.epoch DESC,c.id DESC`, companyID, missionID)
 	return selected, nil
 }
 
+func (payload checkpointPayload) supersededQualification() bool {
+	return payload.Kind == "qualified" && payload.FinalizationState == "superseded_for_finalization"
+}
+
 func checkpointView(row checkpointRow) (CheckpointSummary, error) {
 	var payload checkpointPayload
 	if err := json.Unmarshal(row.Data, &payload); err != nil {
@@ -998,7 +1040,9 @@ func checkpointView(row checkpointRow) (CheckpointSummary, error) {
 		kind = "unknown"
 	}
 	qualificationState := "unverified"
-	if kind == "qualified" && (payload.ValidationStatus == "" || payload.ValidationStatus == "PASS") {
+	if payload.supersededQualification() {
+		qualificationState = "superseded"
+	} else if kind == "qualified" && (payload.ValidationStatus == "" || payload.ValidationStatus == "PASS") {
 		qualificationState = "qualified"
 	} else if kind == "progress" {
 		qualificationState = "progress"
@@ -1125,6 +1169,9 @@ func taskView(row taskRow, revisions map[string]taskRevisionRow, workspaces map[
 	acceptance := reviews[row.ID]
 	if acceptance == "" {
 		acceptance = "not_started"
+		if row.State == "candidate" {
+			acceptance = "candidate"
+		}
 		for _, artifact := range artifacts {
 			if artifact.TaskID != row.ID {
 				continue
@@ -1138,7 +1185,28 @@ func taskView(row taskRow, revisions map[string]taskRevisionRow, workspaces map[
 			}
 		}
 	}
-	return TaskSummary{TaskID: row.ID, Title: row.Kind, Kind: row.Kind, State: mapTaskState(row.State), OwnerEmployeeID: row.Owner, Generation: stringValue(row.Generation), ContractRevisionID: contractID, WorkspaceRevision: workspaceRevision, Acceptance: mapAcceptance(acceptance), DependencyLabel: nil}
+	title := reportingTaskTitle(row.FlowPhase, row.Kind)
+	return TaskSummary{TaskID: row.ID, Title: title, Kind: row.Kind, State: mapTaskState(row.State), OwnerEmployeeID: row.Owner, Generation: stringValue(row.Generation), ContractRevisionID: contractID, WorkspaceRevision: workspaceRevision, Acceptance: mapAcceptance(acceptance), DependencyLabel: nil}
+}
+
+func reportingTaskTitle(phase, fallback string) string {
+	switch phase {
+	case "impact":
+		return "检查前端与接口影响"
+	case "acceptance":
+		return "独立验收候选"
+	case "plan":
+		return "制定工作计划与验收标准"
+	case "review":
+		return "审核下属提交"
+	case "revision":
+		return "按审核意见返工"
+	case "awaiting_plan":
+		return "等待负责人规划"
+	case "assigned":
+		return "执行负责人交办的任务"
+	}
+	return fallback
 }
 
 func employeeViews(rows []employeeRow, tasks []taskRow, obligations []ObligationSummary, observedAt string) ([]EmployeeSummary, TeamSummary, ResourceSummary) {
@@ -1158,11 +1226,16 @@ func employeeViews(rows []employeeRow, tasks []taskRow, obligations []Obligation
 			toolLimit += row.ToolLimit
 		}
 		var currentTask *EntityRef
+		hasBoundTask := row.SessionID != "" && row.SessionState != "stopped" && row.SessionTask != ""
 		for _, task := range tasks {
-			if task.Owner == row.ID && task.State != "completed" && task.State != "cancelled" {
-				currentTask = &EntityRef{Kind: "task", ID: task.ID, Label: task.ID}
-				break
+			if task.Owner != row.ID || task.State == "completed" || task.State == "cancelled" {
+				continue
 			}
+			if hasBoundTask && task.ID != row.SessionTask {
+				continue
+			}
+			currentTask = &EntityRef{Kind: "task", ID: task.ID, Label: reportingTaskTitle(task.FlowPhase, task.ID)}
+			break
 		}
 		openCount := int64(0)
 		for _, obligation := range obligations {
@@ -1171,7 +1244,7 @@ func employeeViews(rows []employeeRow, tasks []taskRow, obligations []Obligation
 			}
 		}
 		limit, used, remaining := employeeBudget(row)
-		views = append(views, EmployeeSummary{EmployeeID: row.ID, DisplayName: row.ID, Role: employeeRole(row.ID), RoleRevision: nil, Epoch: stringValue(row.Epoch), SessionID: sessionID, SessionState: sessionState, Profile: profile, CurrentTask: currentTask, Status: EmployeeStatusView{Primary: status, Tone: tone, Reason: reason, ActiveModelRequests: "不可得", InFlightTools: "不可得", ObservedAt: observedAt}, ToolBudget: ToolBudgetView{Limit: limit, Used: used, Remaining: remaining, Quality: budgetQuality(row.SessionID)}, Qualification: QualificationView{Status: "unverified", EvidenceID: nil, PolicyRevision: nil}, OpenObligationCount: stringValue(openCount)})
+		views = append(views, EmployeeSummary{RecentTools: row.RecentTools, TurnOutcome: row.TurnOutcome, EmployeeID: row.ID, DisplayName: row.Name, Role: row.Role, RoleRevision: nil, Epoch: stringValue(row.Epoch), SessionID: sessionID, SessionState: sessionState, Profile: profile, CurrentTask: currentTask, Status: EmployeeStatusView{Primary: status, Tone: tone, Reason: reason, ActiveModelRequests: "不可得", InFlightTools: "不可得", ObservedAt: observedAt}, ToolBudget: ToolBudgetView{Limit: limit, Used: used, Remaining: remaining, Quality: budgetQuality(row.SessionID)}, Qualification: QualificationView{Status: "unverified", EvidenceID: nil, PolicyRevision: nil}, OpenObligationCount: stringValue(openCount)})
 		switch status {
 		case "working":
 			team.Working = incrementString(team.Working)
@@ -1217,6 +1290,10 @@ func eventView(companyID string, row eventRow, observedAt string) ActivityEvent 
 	payload := make(map[string]any)
 	_ = json.Unmarshal([]byte(row.Payload), &payload)
 	subjectID := stringFromPayload(payload, "id")
+	evidenceRefs := []string{}
+	if row.Kind == "task.delivery" && subjectID != "" {
+		evidenceRefs = append(evidenceRefs, subjectID)
+	}
 	if subjectID == "" {
 		subjectID = fmt.Sprintf("company-seq-%d", row.Sequence)
 	}
@@ -1228,7 +1305,7 @@ func eventView(companyID string, row eventRow, observedAt string) ActivityEvent 
 		subjectKind = "worker_session"
 	case strings.Contains(row.Kind, "contract"):
 		subjectKind = "contract_revision"
-	case strings.Contains(row.Kind, "artifact"):
+	case row.Kind == "task.delivery" || strings.Contains(row.Kind, "artifact"):
 		subjectKind = "artifact"
 	case strings.Contains(row.Kind, "checkpoint"):
 		subjectKind = "checkpoint"
@@ -1242,7 +1319,20 @@ func eventView(companyID string, row eventRow, observedAt string) ActivityEvent 
 	if payloadID := stringFromPayload(payload, "id"); payloadID != "" {
 		metadata["subjectId"] = payloadID
 	}
-	return ActivityEvent{ID: fmt.Sprintf("%s:%d", companyID, row.Sequence), CompanySeq: stringValue(row.Sequence), OccurredAt: eventOccurredAt(payload), Kind: kind, Actor: ActivityActor{Kind: "system", ID: "runtime", Label: "Polis runtime"}, Subject: EntityRef{Kind: subjectKind, ID: subjectID, Label: row.Kind}, Summary: row.Kind, Detail: detail, Tone: tone, EvidenceRefs: []string{}, Metadata: metadata}
+	actor := ActivityActor{Kind: "system", ID: "runtime", Label: "Polis runtime"}
+	for _, key := range []string{"employee", "manager", "tool", "instructions", "status"} {
+		if v := stringFromPayload(payload, key); v != "" {
+			metadata[key] = v
+		}
+	}
+	person := metadata["manager"]
+	if person == "" {
+		person = metadata["employee"]
+	}
+	if person != "" {
+		actor = ActivityActor{Kind: "employee", ID: person, Label: person}
+	}
+	return ActivityEvent{ID: fmt.Sprintf("%s:%d", companyID, row.Sequence), CompanySeq: stringValue(row.Sequence), OccurredAt: eventOccurredAt(payload), Kind: kind, Actor: actor, Subject: EntityRef{Kind: subjectKind, ID: subjectID, Label: row.Kind}, Summary: row.Kind, Detail: detail, Tone: tone, EvidenceRefs: evidenceRefs, Metadata: metadata}
 }
 
 func eventOccurredAt(payload map[string]any) string {
@@ -1293,21 +1383,6 @@ func budgetQuality(sessionID string) string {
 		return "unavailable"
 	}
 	return "reported"
-}
-
-func employeeRole(id string) string {
-	switch id {
-	case "emp-planning":
-		return "Planning Employee"
-	case "emp-backend":
-		return "Backend Employee"
-	case "emp-frontend":
-		return "Frontend Employee"
-	case "emp-review":
-		return "Review Employee"
-	default:
-		return "Employee"
-	}
 }
 
 func missionGoal(mission missionRow) string {

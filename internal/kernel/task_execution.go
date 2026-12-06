@@ -19,8 +19,7 @@ func (t Task) IsProductProviderExecutable() bool {
 func (t Task) HasValidProductValidationBinding() bool {
 	binding := t.ValidationBinding
 	return t.IsProductProviderExecutable() && binding != nil && binding.TaskID == t.ID && binding.MissionID == t.Mission &&
-		taskvalidation.ValidateContract(&binding.Contract) == nil && binding.ConfigurationDigest != "" &&
-		taskvalidation.ConfigurationDigest(*binding) == binding.ConfigurationDigest
+		taskvalidation.ValidBindingIntegrity(binding)
 }
 
 // IsValidProductWorkspaceCAS checks the initial workspace identity captured by
@@ -31,25 +30,4 @@ func IsValidProductWorkspaceCAS(digest string, revision int64) bool {
 	}
 	_, err := hex.DecodeString(digest)
 	return err == nil
-}
-
-// SelectSingleProductProviderTask fails closed unless exactly one product
-// provider-executable Task exists in a Mission.
-func SelectSingleProductProviderTask(tasks []Task) (Task, error) {
-	var selected Task
-	found := false
-	for _, task := range tasks {
-		if !task.IsProductProviderExecutable() {
-			continue
-		}
-		if found {
-			return Task{}, core.Conflict
-		}
-		selected = task
-		found = true
-	}
-	if !found {
-		return Task{}, core.Denied
-	}
-	return selected, nil
 }

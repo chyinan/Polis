@@ -51,14 +51,8 @@ func validateBindingRefs(refs []CapabilityRef, skills bool) error {
 }
 
 func validEmployeeID(id string) bool {
-	switch id {
-	case "emp-planning", "emp-backend", "emp-frontend", "emp-review":
-		return true
-	default:
-		return false
-	}
+	return core.ValidID(id)
 }
-
 func nextSkillCatalogStatus(current, action string) (string, error) {
 	switch action {
 	case "approve":

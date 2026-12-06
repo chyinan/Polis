@@ -16,7 +16,7 @@ func TestNativeProtocolWithoutInference(t *testing.T) {
 		t.Skip("pinned native binary required")
 	}
 	root := t.TempDir()
-	args, _, e := runner.NativeArgs(binary, filepath.Join(root, "home"), "")
+	args, e := runner.NativeArgs(binary, filepath.Join(root, "home"), "")
 	if e != nil {
 		t.Fatal(e)
 	}

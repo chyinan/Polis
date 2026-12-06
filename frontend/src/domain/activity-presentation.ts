@@ -76,5 +76,10 @@ export function filterActivityEvents(
     evidence: ['contract_revision_proposed', 'contract_revision_accepted', 'workspace_updated', 'checkpoint_saved', 'artifact_submitted', 'acceptance_passed'],
   };
   const allowedKinds = kindsByFilter[filter];
-  return events.filter(event => allowedKinds.includes(event.kind));
+  return events.filter(event => {
+    const kind = event.metadata?.runtimeKind ?? '';
+    if (kind.startsWith('mission.peer.') || kind.startsWith('task.handoff.')) return filter === 'collaboration';
+    if (kind.startsWith('worker.')) return filter === 'lifecycle';
+    return allowedKinds.includes(event.kind);
+  });
 }

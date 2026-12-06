@@ -1,9 +1,13 @@
 // pattern: Imperative Shell
 
+import type {ApproveMaintenanceRequest, AutoDispatchPolicy, CreateMaintenanceRequest, EvolutionState, MaintenanceCase, MaintenanceCaseScope, MaintenanceQueue, SetMaintenancePolicyRequest, StartMaintenanceRequest} from '../domain/maintenance';
+import type {EmployeeModelCatalog} from '../domain/workbench';
+
 import type {AcceptanceContract, ActivityEvent, ActivityView, ArtifactDetailView, CapabilityCatalogView, CodexModelCatalogView, CollaborationItem, CompanyCommandReceipt, CompanyOverviewView, CompanySummaryView, DataMode, EmployeeDraft, MCPToolCallQualificationView, MCPToolCallReceiptView, MissionCommandReceipt, NotificationsView, OperatorInstructionReceipt, OperatorInstructionView, OperationsView, RuntimeSettingsView, SkillReferenceRead, SkillSummaryPage, ToolDescriptorView, ToolSummaryPage, VisibleResourcePage, WorkspaceView} from '../domain/workbench';
 
 export type CompanyDraftOptions = Readonly<{
   id: string;
+  selfEvolution?: boolean;
   name: string;
   workspaceRoot: string;
   roster: ReadonlyArray<EmployeeDraft>;
@@ -11,6 +15,7 @@ export type CompanyDraftOptions = Readonly<{
 }>;
 
 export type UpdateCompanyOptions = Readonly<{
+  unlimitedTools?: boolean;
   companyId: string;
   name: string;
   workspaceRoot: string;
@@ -79,7 +84,7 @@ export type ImportSkillOptions = Readonly<{
   revision: string;
   displayName: string;
   sourceRef: string;
-  contentDigest: string;
+  contentDigest?: string;
   manifest?: unknown;
   requestId: string;
 }>;
@@ -91,6 +96,10 @@ export type ImportSkillDocumentOptions = Readonly<{
   revision: string;
   sourceRef: string;
   document: string;
+  /** The skill folder has a scripts/ directory (recorded, never executed). */
+  scriptsPresent?: boolean;
+  /** references/*.md files stored as frozen snapshots next to the skill. */
+  references?: ReadonlyArray<Readonly<{name: string; body: string}>>;
   requestId: string;
 }>;
 
@@ -195,9 +204,9 @@ export type GetMCPToolCallReceiptOptions = Readonly<{
 export type UpsertMCPToolCallQualificationOptions = Readonly<{
   companyId: string;
   bindingId: string;
-  definitionId: string;
+  definitionId?: string;
   handle: string;
-  descriptorDigest: string;
+  descriptorDigest?: string;
   policyRevision?: string;
   effectClass?: 'read' | 'idempotent' | 'effectful' | 'unknown';
   status?: 'draft' | 'approved' | 'disabled' | 'revoked' | 'expired';
@@ -215,7 +224,7 @@ export type RegisterMCPOptions = Readonly<{
   endpoint: string | null;
   command: string | null;
   args: ReadonlyArray<string>;
-  descriptorDigest: string;
+  descriptorDigest?: string;
   requestId: string;
 }>;
 
@@ -250,6 +259,7 @@ export type CreateMissionOptions = Readonly<{
 }>;
 
 export type MissionCommandOptions = Readonly<{
+  collaborative?: boolean;
   companyId: string;
   missionId: string;
   requestId: string;
@@ -275,7 +285,8 @@ export type WorkbenchApi = Readonly<{
   readonly mode: DataMode;
   listCompanies(): Promise<ReadonlyArray<CompanySummaryView>>;
   getRuntimeSettings(options: CompanyScopeOptions): Promise<RuntimeSettingsView>;
-  getCodexModelCatalog(options: CompanyScopeOptions): Promise<CodexModelCatalogView>;
+  getCodexModelCatalog(options: CompanyScopeOptions & {provider?: 'codex' | 'opencode'}): Promise<CodexModelCatalogView>;
+  getEmployeeModelCatalog(companyId?: string): Promise<EmployeeModelCatalog>;
   createCompany(options: CompanyDraftOptions): Promise<CompanyCommandReceipt>;
   updateCompany(options: UpdateCompanyOptions): Promise<CompanyCommandReceipt>;
   archiveCompany(options: ArchiveCompanyOptions): Promise<CompanyCommandReceipt>;
@@ -286,6 +297,14 @@ export type WorkbenchApi = Readonly<{
   getWorkspace(options: Readonly<{companyId: string; taskId: string}>): Promise<WorkspaceView>;
   getArtifact(options: Readonly<{companyId: string; artifactId: string}>): Promise<ArtifactDetailView>;
   getOperations(options: CompanyScopeOptions): Promise<OperationsView>;
+  listMaintenanceCases(options: CompanyScopeOptions): Promise<MaintenanceQueue>;
+  setMaintenanceAutoDispatch(options: SetMaintenancePolicyRequest): Promise<AutoDispatchPolicy>;
+  setMaintenanceEvolution(options: SetMaintenancePolicyRequest): Promise<EvolutionState>;
+  getMaintenanceCase(options: MaintenanceCaseScope): Promise<MaintenanceCase>;
+  createMaintenanceCase(options: CreateMaintenanceRequest): Promise<MaintenanceCase>;
+  startMaintenance(options: StartMaintenanceRequest): Promise<MaintenanceCase>;
+  approveMaintenance(options: ApproveMaintenanceRequest): Promise<MaintenanceCase>;
+  rejectMaintenance(options: ApproveMaintenanceRequest): Promise<MaintenanceCase>;
   listNotifications(options: CompanyScopeOptions): Promise<NotificationsView>;
   listCapabilityCatalog(options: CompanyScopeOptions): Promise<CapabilityCatalogView>;
   importSkill(options: ImportSkillOptions): Promise<unknown>;

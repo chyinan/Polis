@@ -1,5 +1,6 @@
 // pattern: Functional Core
 
+import {validateOperatorInstructionReceipt} from './workbench-validation';
 import {describe, expect, it} from 'vitest';
 import {isAcceptanceContract, validateActivityView, validateCompanyList, validateCompanyOverview, validateMissionCommandReceipt, validateRuntimeSettings} from './workbench-validation';
 
@@ -32,6 +33,10 @@ const event = {
 };
 
 describe('Workbench view validation', () => {
+  it('accepts an employee instruction receipt without a task ID', () => {
+    const receipt = validateOperatorInstructionReceipt({instructionId:'i', requestId:'r', missionId:'m', employeeId:'e', content:'报告进度', state:'pending', accepted:true, acceptedAt:'2026-12-03T12:00:00Z'});
+    expect(receipt.success && receipt.value.taskId).toBeNull();
+  });
   it('accepts only public, bounded Mission acceptance criteria and documented identity placeholders', () => {
     expect(isAcceptanceContract({revision: 'text-acceptance@1', required_text: ['Mission ID: {{mission_id}}', 'Task ID: {{task_id}}']})).toBe(true);
     expect(isAcceptanceContract({revision: 'text-acceptance@1', required_text: ['{{employee_id}}']})).toBe(false);

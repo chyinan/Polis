@@ -34,6 +34,16 @@ func Tools() []any {
 // isolated registries below.
 func ProductEmployeeTools() []any {
 	return productTools([]peerToolDefinition{
+		{"instruction_reply", "Acknowledge an operator instruction and describe in Chinese how you will address it.", map[string]any{"id": map[string]any{"type": "string"}, "reply": map[string]any{"type": "string"}}},
+		{"team_list", "Read current company employees, roles, standby status and manager IDs.", nil},
+		{"skills_list", "List approved skills available to this employee. Pass an empty cursor for the first page.", map[string]any{"cursor": map[string]any{"type": "string"}}},
+		{"skill_load", "Load a listed skill by its revision ID and read its instructions. The result lists the skill's reference files, if any.", map[string]any{"skill_id": map[string]any{"type": "string"}}},
+		{"skill_reference", "Read one reference file (for example references/guide.md) listed by skill_load for a skill already loaded in this Task.", map[string]any{"skill_id": map[string]any{"type": "string"}, "reference": map[string]any{"type": "string"}}},
+		{"mcp_list", "List this employee's available MCP tool handles. Pass an empty cursor for the first page.", map[string]any{"cursor": map[string]any{"type": "string"}}},
+		{"mcp_describe", "Read the input schema for a listed MCP tool.", map[string]any{"handle": map[string]any{"type": "string"}}},
+		{"mcp_call", "Invoke a listed MCP tool with its JSON arguments and return its execution receipt and result.", map[string]any{"handle": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}},
+		{"peer_send", "Send a teammate a message. Set changes_requirements only for a change affecting their deliverable. Returns a persisted message ID.", map[string]any{"changes_requirements": map[string]any{"type": "boolean"}, "recipient": map[string]any{"type": "string"}, "body": map[string]any{"type": "string"}}},
+		{"peer_receive", "Tool results can already include peer_message. Use this tool when explicitly waiting for another unread message (up to 12 seconds). Returns sender, text, and acknowledgement ID. Retry if the inbox is empty.", nil},
 		{"work_current", "Read the currently authorized Task, its public validation binding, current workspace metadata, handover context and tool budget.", nil},
 		{"context_read", "Read approved context and persisted facts and decisions available to the current worker session.", nil},
 		{"workspace_read", "Read the full content, digest and revision of the current authorized Task workspace.", nil},
@@ -134,8 +144,14 @@ func buildTools(definitions []peerToolDefinition, product bool) []any {
 			properties = map[string]any{}
 		}
 		required := []string{}
-		if product && d.name == "work_checkpoint" {
+		if product && d.name == "peer_send" {
+			required = []string{"recipient", "body"}
+		} else if product && d.name == "work_checkpoint" {
 			required = []string{"kind", "summary", "facts", "decisions", "rejected", "evidence_refs"}
+		} else if d.name == "repository_read" {
+			required = []string{"path"}
+		} else if d.name == "repository_diff" {
+			required = []string{}
 		} else {
 			for key := range properties {
 				required = append(required, key)
@@ -172,7 +188,7 @@ func productCheckpointProperties() map[string]any {
 		"facts":     map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 512}},
 		"decisions": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 512}},
 		"rejected":  map[string]any{"type": "array", "maxItems": 8, "description": "Use [] when no evidence was rejected.", "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 512}},
-		"evidence_refs": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "description": "Each reference must be a current workspace_check PASS receipt for this Task/session/workspace.", "items": map[string]any{
+		"evidence_refs": map[string]any{"type": "array", "maxItems": 8, "description": "Use [] for progress without evidence. Qualified checkpoints require at least one reference. Each reference must be a current workspace_check PASS receipt for this Task/session/workspace.", "items": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"required":             []string{"receipt_id", "proves"},

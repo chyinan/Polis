@@ -10,8 +10,11 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"polis/internal/provider"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"polis/internal/control"
 	"polis/internal/core"
@@ -35,6 +38,10 @@ type parsedPath struct {
 }
 
 func serveRequest(model ReadModel, service control.CommandService, response http.ResponseWriter, request *http.Request) {
+	if request.URL.Path == "/api/workbench/settings/employee-models" {
+		serveEmployeeModelCatalog(service, "", response, request)
+		return
+	}
 	if request.URL.Path == "/api/workbench/companies" {
 		serveCompanyCollection(service, response, request)
 		return
@@ -46,6 +53,14 @@ func serveRequest(model ReadModel, service control.CommandService, response http
 	}
 	if err := validateCompanyID(path.companyID); err != nil {
 		writeError(response, http.StatusBadRequest, "invalid company scope")
+		return
+	}
+	if path.endpoint == "settings.employee-models" {
+		serveEmployeeModelCatalog(service, path.companyID, response, request)
+		return
+	}
+	if path.endpoint == "maintenance" || strings.HasPrefix(path.endpoint, "maintenance.") {
+		serveMaintenance(service, path, response, request)
 		return
 	}
 	ctx := request.Context()
@@ -153,7 +168,18 @@ func serveRequest(model ReadModel, service control.CommandService, response http
 				writeError(response, http.StatusServiceUnavailable, "Codex model catalog is unavailable")
 				return
 			}
-			catalog, err := catalogService.ListCodexModels(ctx, path.companyID)
+			list := catalogService.ListCodexModels
+			if request.URL.Query().Get("provider") == "opencode" {
+				reader, ok := service.(interface {
+					ListOpenCodeModels(context.Context, string) (provider.CodexModelCatalog, error)
+				})
+				if !ok {
+					writeError(response, http.StatusServiceUnavailable, "OpenCode model catalog is unavailable")
+					return
+				}
+				list = reader.ListOpenCodeModels
+			}
+			catalog, err := list(ctx, path.companyID)
 			if err != nil {
 				status := http.StatusServiceUnavailable
 				if errors.Is(err, errCompanyNotFound) || errors.Is(err, core.OutOfScope) {
@@ -270,7 +296,7 @@ func serveRequest(model ReadModel, service control.CommandService, response http
 			return
 		}
 		var document control.ImportSkillDocumentRequest
-		if err := decodeJSON(response, request, &document); err != nil {
+		if err := decodeJSONLimit(response, request, &document, control.MaxSkillImportRequestBytes); err != nil {
 			writeCommandErrorForTarget(response, http.StatusBadRequest, path.companyID, path.companyID, "company", err)
 			return
 		}
@@ -685,6 +711,10 @@ func serveRequest(model ReadModel, service control.CommandService, response http
 	}
 }
 
+// streamHeartbeatInterval keeps idle activity streams alive through proxies and
+// lets the client tell a quiet company apart from a dropped connection.
+const streamHeartbeatInterval = 20 * time.Second
+
 func serveActivityStream(model ReadModel, response http.ResponseWriter, request *http.Request, companyID string) {
 	streamer, ok := model.(ActivityStreamer)
 	if !ok {
@@ -701,22 +731,65 @@ func serveActivityStream(model ReadModel, response http.ResponseWriter, request 
 		writeError(response, http.StatusInternalServerError, "live activity stream is unsupported by this server")
 		return
 	}
+	// The server's ReadTimeout also bounds this connection and would cancel a
+	// long-lived stream after a few seconds; lift both deadlines for this
+	// response only. Unsupported writers (e.g. test recorders) ignore this.
+	controller := http.NewResponseController(response)
+	_ = controller.SetReadDeadline(time.Time{})
+	_ = controller.SetWriteDeadline(time.Time{})
 	response.Header().Set("Cache-Control", "no-cache, no-store")
 	response.Header().Set("Connection", "keep-alive")
 	response.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	response.Header().Set("X-Accel-Buffering", "no")
 	response.WriteHeader(http.StatusOK)
 	flusher.Flush()
-	err = streamer.StreamActivity(request.Context(), companyID, cursor, func(event ActivityEvent) error {
-		payload, marshalErr := json.Marshal(event)
-		if marshalErr != nil {
-			return marshalErr
-		}
-		if _, writeErr := fmt.Fprintf(response, "id: %s\nevent: activity\ndata: %s\n\n", event.CompanySeq, payload); writeErr != nil {
+
+	// Events and heartbeats are written from two goroutines; serialize writes.
+	var writeMu sync.Mutex
+	write := func(chunk string) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if _, writeErr := io.WriteString(response, chunk); writeErr != nil {
 			return writeErr
 		}
 		flusher.Flush()
 		return nil
+	}
+	if write("retry: 3000\n\n") != nil {
+		return
+	}
+
+	ctx, cancel := context.WithCancel(request.Context())
+	var heartbeat sync.WaitGroup
+	heartbeat.Add(1)
+	go func() {
+		defer heartbeat.Done()
+		ticker := time.NewTicker(streamHeartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if write(": keepalive\n\n") != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	// The heartbeat must stop before the handler returns and the writer is released.
+	defer func() {
+		cancel()
+		heartbeat.Wait()
+	}()
+
+	err = streamer.StreamActivity(ctx, companyID, cursor, func(event ActivityEvent) error {
+		payload, marshalErr := json.Marshal(event)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		return write(fmt.Sprintf("id: %s\nevent: activity\ndata: %s\n\n", event.CompanySeq, payload))
 	})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		return
@@ -756,6 +829,27 @@ func parsePath(path string) (parsedPath, bool) {
 	}
 	if len(parts) == 3 && parts[1] == "settings" && parts[2] == "models" {
 		return parsedPath{companyID: companyID, endpoint: "settings.models"}, true
+	}
+	if len(parts) == 3 && parts[1] == "settings" && parts[2] == "employee-models" {
+		return parsedPath{companyID: companyID, endpoint: "settings.employee-models"}, true
+	}
+	if parts[1] == "maintenance" {
+		if len(parts) == 2 {
+			return parsedPath{companyID: companyID, endpoint: "maintenance"}, true
+		}
+		if len(parts) == 3 && (parts[2] == "auto-dispatch" || parts[2] == "evolution") {
+			return parsedPath{companyID: companyID, endpoint: "maintenance." + parts[2]}, true
+		}
+		if !core.ValidID(parts[2]) {
+			return parsedPath{}, false
+		}
+		if len(parts) == 3 {
+			return parsedPath{companyID: companyID, resourceID: parts[2], endpoint: "maintenance.case"}, true
+		}
+		if len(parts) == 4 && (parts[3] == "start" || parts[3] == "approve" || parts[3] == "reject") {
+			return parsedPath{companyID: companyID, resourceID: parts[2], endpoint: "maintenance." + parts[3]}, true
+		}
+		return parsedPath{}, false
 	}
 	if len(parts) == 2 && (parts[1] == "overview" || parts[1] == "activity" || parts[1] == "stream" || parts[1] == "missions" || parts[1] == "organization" || parts[1] == "archive" || parts[1] == "settings" || parts[1] == "instructions" || parts[1] == "collaboration" || parts[1] == "operations" || parts[1] == "notifications" || parts[1] == "capabilities") {
 		if parts[1] == "missions" {
@@ -836,6 +930,24 @@ func parseActivityQuery(request *http.Request, companyID string) (ActivityQuery,
 	return ActivityQuery{CompanyID: companyID, SnapshotCursor: snapshotCursor, Cursor: cursor, Limit: limit}, nil
 }
 
+func serveEmployeeModelCatalog(service control.CommandService, companyID string, response http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodGet {
+		writeError(response, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	reader, ok := service.(control.EmployeeModelCatalogService)
+	if !ok {
+		writeError(response, http.StatusServiceUnavailable, "employee model catalogs are unavailable")
+		return
+	}
+	catalog, err := reader.ListEmployeeModels(request.Context(), companyID)
+	if err != nil {
+		writeCommandErrorForTarget(response, commandStatus(err), companyID, companyID, "company", err)
+		return
+	}
+	writeJSON(response, http.StatusOK, catalog)
+}
+
 func writeModelError(response http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	if errors.Is(err, errCompanyNotFound) {
@@ -855,11 +967,15 @@ type commandError struct {
 }
 
 func decodeJSON(response http.ResponseWriter, request *http.Request, target any) error {
+	return decodeJSONLimit(response, request, target, 16*1024)
+}
+
+func decodeJSONLimit(response http.ResponseWriter, request *http.Request, target any, limit int64) error {
 	contentType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		return fmt.Errorf("command content type must be application/json")
 	}
-	request.Body = http.MaxBytesReader(response, request.Body, 16*1024)
+	request.Body = http.MaxBytesReader(response, request.Body, limit)
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {

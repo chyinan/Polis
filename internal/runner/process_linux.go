@@ -59,10 +59,21 @@ func StartWithLaunchSpec(id string, spec ProcessLaunchSpec) (*Process, error) {
 	if id == "" {
 		return nil, &LaunchFailure{Phase: LaunchPhaseValidate, ReasonCode: LaunchReasonInvalidArgument, SafeMessage: "process identity is required"}
 	}
+	if err := validateLaunchArgv(spec.Argv); err != nil {
+		return nil, err
+	}
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
 	if spec.WorkingDirectory != "" {
-		if _, err := os.Stat(spec.WorkingDirectory); err != nil {
+		info, err := os.Stat(spec.WorkingDirectory)
+		if err != nil {
 			return nil, NewLaunchFailure(LaunchPhaseWorkingDirectory, LaunchReasonCWDMissing, err, false, 0)
+		}
+		if !info.IsDir() {
+			return nil, &LaunchFailure{
+				Phase:       LaunchPhaseWorkingDirectory,
+				ReasonCode:  LaunchReasonInvalidArgument,
+				SafeMessage: "working directory must be a directory",
+			}
 		}
 		cmd.Dir = spec.WorkingDirectory
 	}
@@ -70,10 +81,12 @@ func StartWithLaunchSpec(id string, spec ProcessLaunchSpec) (*Process, error) {
 		cmd.Env = spec.Environment
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	in, e := cmd.StdinPipe()
+	inR, in, e := os.Pipe()
 	if e != nil {
 		return nil, ClassifyPipeSetupFailure(e)
 	}
+	defer inR.Close()
+	cmd.Stdin = inR
 	outR, outW, e := os.Pipe()
 	if e != nil {
 		in.Close()
@@ -81,6 +94,7 @@ func StartWithLaunchSpec(id string, spec ProcessLaunchSpec) (*Process, error) {
 	}
 	errR, errW, e := os.Pipe()
 	if e != nil {
+		in.Close()
 		outR.Close()
 		outW.Close()
 		return nil, ClassifyPipeSetupFailure(e)
@@ -98,7 +112,11 @@ func StartWithLaunchSpec(id string, spec ProcessLaunchSpec) (*Process, error) {
 	outW.Close()
 	errW.Close()
 	p := &Process{cmd: cmd, spec: spec, In: in, Out: outR, Err: errR, done: make(chan struct{}), id: id}
-	go func() { p.waitErr = cmd.Wait(); close(p.done) }()
+	go func() {
+		p.waitErr = cmd.Wait()
+		in.Close()
+		close(p.done)
+	}()
 	return p, nil
 }
 func (p *Process) Stop() (StopProof, error) {

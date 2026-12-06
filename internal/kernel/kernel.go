@@ -32,12 +32,16 @@ type Binding struct {
 	taskValidationBindingDigest string
 }
 type Receipt struct {
-	ID       string `json:"id"`
-	Status   string `json:"status"`
-	Revision int64  `json:"revision,omitempty"`
+	Tool      string `json:"tool,omitempty"`
+	Employee  string `json:"employee,omitempty"`
+	eventKind string // Optional event for a committed alternative outcome.
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	Revision  int64  `json:"revision,omitempty"`
 }
 type Task struct {
 	ID, Mission, Owner, State string
+	FlowPhase, FlowNote       string
 	Kind                      core.TaskKind
 	Generation                int64
 	ValidationBinding         *taskvalidation.Binding `json:"validation_binding,omitempty"`
@@ -55,13 +59,15 @@ type Snapshot struct {
 	FakeClaims   int64
 }
 type Kernel struct {
-	pool              *pgxpool.Pool
-	lease             *pgxpool.Conn
-	leaseMu           sync.Mutex
-	incarnation       string
-	sourceIncarnation string
-	root              string
-	runtimeCASBinding *RuntimeCASBinding
+	notificationDispatch sync.Mutex
+	peerWaiters          peerMessageWaiters
+	pool                 *pgxpool.Pool
+	lease                *pgxpool.Conn
+	leaseMu              sync.Mutex
+	incarnation          string
+	sourceIncarnation    string
+	root                 string
+	runtimeCASBinding    *RuntimeCASBinding
 }
 
 // Open never migrates schema. Only in-process fake work can be recovered in R0.
@@ -122,7 +128,7 @@ func openKernel(ctx context.Context, dsn, root string, binding *RuntimeCASBindin
 	if err != nil {
 		return fail(err)
 	}
-	if schema != 17 {
+	if schema != 27 {
 		return fail(fmt.Errorf("incompatible schema: %d", schema))
 	}
 	if err = os.MkdirAll(root, 0700); err != nil {
@@ -183,6 +189,14 @@ func fingerprint(v any) string {
 }
 
 func (k *Kernel) guard(ctx context.Context, tx pgx.Tx, s Scope, b *Binding) error {
+	var ready bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared(714209832)").Scan(&ready); err != nil {
+		return err
+	}
+	if !ready {
+		return core.Conflict
+	}
+
 	if !core.ValidID(s.company) {
 		return core.Malformed
 	}
@@ -244,6 +258,12 @@ func (k *Kernel) TXWrite(ctx context.Context, s Scope, b *Binding, key, op strin
 	if e = k.guard(ctx, tx, s, b); e != nil {
 		return Receipt{}, e
 	}
+	// Check the current owner before replay so old maintenance receipts cannot revive authority.
+	if strings.HasPrefix(op, "maintenance.") {
+		if e = requireSelfEvolutionCompany(ctx, tx, s.company); e != nil {
+			return Receipt{}, e
+		}
+	}
 	actor := "local-owner"
 	if b != nil {
 		actor = b.employee
@@ -276,6 +296,9 @@ func (k *Kernel) TXWrite(ctx context.Context, s Scope, b *Binding, key, op strin
 	}
 	if _, e = tx.Exec(ctx, "INSERT INTO receipts VALUES($1,$2,$3,$4,$5)", s.company, actor, key, hash, raw); e != nil {
 		return Receipt{}, e
+	}
+	if r.eventKind != "" {
+		op = r.eventKind
 	}
 	if e = appendEvent(ctx, tx, s, op, r); e != nil {
 		return Receipt{}, e

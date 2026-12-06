@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"polis/db"
 	"polis/internal/codex"
 	"polis/internal/control"
+	"polis/internal/core"
 	"polis/internal/desktop"
 	"polis/internal/kernel"
 	"polis/internal/provider"
@@ -35,10 +37,22 @@ func run() error {
 		return fmt.Errorf("usage: polis migrate | serve | create COMPANY MISSION | start COMPANY MISSION | status COMPANY MISSION")
 	}
 	if os.Args[1] == "serve" {
+		return serveGroup()
+	}
+	if os.Args[1] == "serve-worker" {
 		return serveWorkbench()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if os.Args[1] == "codex-runtime" {
+		config, err := provider.ResolveLocalCodexRuntime(ctx, codexRuntimeConfigFromEnvironment())
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{
+			"binary": config.Binary, "auth_file": config.AuthFile, "version": config.ExpectedVersion,
+		})
+	}
 	dsn := os.Getenv("POLIS_DSN")
 	if os.Args[1] == "migrate" {
 		return db.Migrate(ctx, dsn)
@@ -106,7 +120,9 @@ func serveWorkbench() error {
 	if err != nil {
 		return fmt.Errorf("failed to select worker adapter: %w", err)
 	}
-	if err = workerAdapter.Readiness(ctx); err != nil {
+	// Desktop setup and settings remain accessible before Codex is installed.
+	// Mission dispatch checks worker readiness again.
+	if err = workerAdapter.Readiness(ctx); err != nil && os.Getenv("POLIS_DESKTOP_SESSION_TOKEN") == "" {
 		return fmt.Errorf("worker adapter readiness failed: %w", err)
 	}
 	modelCatalog := provider.NewCodexModelCatalogReader(codexRuntimeConfigFromEnvironment())
@@ -127,7 +143,7 @@ func serveWorkbench() error {
 			response.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		writeJSON(response, http.StatusOK, map[string]string{"service": "polis_backend", "status": "ready", "version": "r0.7"})
+		writeJSON(response, http.StatusOK, map[string]string{"service": "polis_backend", "status": "ready", "version": "0.9.0", "runtimeRevision": core.MaintenanceRevision})
 	})
 	router.HandleFunc("/api/desktop/active-work", func(response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
@@ -159,10 +175,18 @@ func serveWorkbench() error {
 		ReadTimeout:       15 * time.Second,
 		MaxHeaderBytes:    64 * 1024,
 	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return fmt.Errorf("workbench listen: %w", err)
+	}
 	serverErrors := make(chan error, 1)
 	go func() {
-		serverErrors <- server.ListenAndServe()
+		serverErrors <- server.Serve(listener)
 	}()
+	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
+	dispatchDone := make(chan struct{})
+	go func() { defer close(dispatchDone); commandService.RunMaintenanceDispatcher(dispatchCtx) }()
+	defer func() { stopDispatch(); <-dispatchDone }()
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
@@ -173,8 +197,10 @@ func serveWorkbench() error {
 		}
 		return fmt.Errorf("workbench server failed: %w", err)
 	case <-signals:
+		stopDispatch()
 		return shutdownWorkbench(server)
 	case <-shutdownRequested:
+		stopDispatch()
 		return shutdownWorkbench(server)
 	}
 }
@@ -182,7 +208,11 @@ func serveWorkbench() error {
 func shutdownWorkbench(server *http.Server) error {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
-	return server.Shutdown(shutdownCtx)
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		// Activity streams hold database connections until their request is cancelled.
+		return server.Close()
+	}
+	return nil
 }
 
 func writeJSON(response http.ResponseWriter, status int, value any) {
@@ -204,16 +234,24 @@ func buildWorkerAdapter(runtime *kernel.Kernel) (control.WorkerAdapter, error) {
 		var providerRuntime provider.Runtime
 		if transport == "fake" {
 			providerRuntime = provider.NewFakeRuntime(provider.FakeRuntimeConfig{Model: os.Getenv("POLIS_PROVIDER_MODEL"), Effort: os.Getenv("POLIS_PROVIDER_EFFORT"), Profile: os.Getenv("POLIS_PROVIDER_PROFILE"), Purpose: os.Getenv("POLIS_PROVIDER_PURPOSE"), ToolCallLimit: envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16), TurnDelay: 100 * time.Millisecond})
+		} else if transport == "opencode" {
+			providerRuntime = provider.NewOpenCodeRuntime(os.Getenv("POLIS_PROVIDER_MODEL"), os.Getenv("POLIS_PROVIDER_EFFORT"), envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16))
 		} else if transport == "codex" {
 			config := codexRuntimeConfigFromEnvironment()
 			config.ToolSurface = provider.ProductToolSurface()
-			bound, err := provider.BindCodexRuntimeConfig(config)
-			if err != nil {
-				return nil, fmt.Errorf("provider runtime binding failed: %w", err)
+			if config.RuntimeManifestPath != "" || config.BinarySHA256 != "" || config.HelperSHA256 != "" {
+				bound, err := provider.BindCodexRuntimeConfig(config)
+				if err != nil {
+					return nil, err
+				}
+				config = bound
 			}
-			providerRuntime = provider.NewCodexRuntime(bound)
+			return control.NewLocalWorkerAdapter(runtime, provider.NewCodexRuntime(config), config)
 		} else {
-			return nil, fmt.Errorf("real worker mode requires POLIS_PROVIDER_TRANSPORT=fake or codex")
+			return nil, fmt.Errorf("real worker mode requires POLIS_PROVIDER_TRANSPORT=fake, codex or opencode")
+		}
+		if transport == "opencode" {
+			return control.NewLocalWorkerAdapter(runtime, providerRuntime, codexRuntimeConfigFromEnvironment())
 		}
 		return control.NewRealProviderWorkerAdapter(runtime, providerRuntime)
 	default:
@@ -230,12 +268,11 @@ func codexRuntimeConfigFromEnvironment() provider.CodexRuntimeConfig {
 		Model: os.Getenv("POLIS_PROVIDER_MODEL"), Effort: os.Getenv("POLIS_PROVIDER_EFFORT"),
 		ExpectedVersion: os.Getenv("POLIS_PROVIDER_EXPECTED_VERSION"), TransportPolicy: codex.DefaultTransportPolicy(),
 		ToolSurface: provider.ProductToolSurface(), Purpose: os.Getenv("POLIS_PROVIDER_PURPOSE"),
-		ExactSurfaceExecutionFingerprint: os.Getenv("POLIS_PROVIDER_EXACT_SURFACE_EXECUTION_FINGERPRINT"),
-		ProductProviderL2Fingerprint:     os.Getenv("POLIS_PROVIDER_L2_FINGERPRINT"),
-		ExecutionEnvelope:                os.Getenv("POLIS_PROVIDER_EXECUTION_ENVELOPE"),
-		ToolSurfaceQualification:         os.Getenv("POLIS_PROVIDER_TOOL_SURFACE_QUALIFICATION"),
-		AllowancePath:                    os.Getenv("POLIS_PROVIDER_ALLOWANCE_PATH"),
-		MediumLimit:                      1, HighLimit: 0, ToolCallLimit: envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16),
+
+		ExecutionEnvelope:        os.Getenv("POLIS_PROVIDER_EXECUTION_ENVELOPE"),
+		ToolSurfaceQualification: os.Getenv("POLIS_PROVIDER_TOOL_SURFACE_QUALIFICATION"),
+
+		ToolCallLimit: envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16),
 	}
 }
 
@@ -245,8 +282,8 @@ func envIntOrDefault(name string, fallback int) int {
 		return fallback
 	}
 	var parsed int
-	if _, err := fmt.Sscanf(value, "%d", &parsed); err != nil || parsed <= 0 {
-		return 0
+	if _, err := fmt.Sscanf(value, "%d", &parsed); err != nil || parsed < 0 {
+		return fallback
 	}
 	return parsed
 }

@@ -142,6 +142,11 @@ func (k *Kernel) txResetFakeState(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	if os.Getenv("POLIS_DESKTOP_SESSION_TOKEN") != "" {
+		if err := k.recoverDesktopEvolution(ctx, tx); err != nil {
+			return err
+		}
+	}
 	_, e = tx.Exec(ctx, "UPDATE tasks t SET state='ready',generation=generation+1 WHERE state='working' AND NOT EXISTS(SELECT 1 FROM worker_sessions s WHERE s.company_id=t.company_id AND s.task_id=t.id AND s.state!='stopped')")
 	if e != nil {
 		return e

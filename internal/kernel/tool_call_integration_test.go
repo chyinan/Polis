@@ -54,7 +54,7 @@ func TestMCPToolCallGateAndExecution(t *testing.T) {
 	if _, err = k.pool.Exec(ctx, `INSERT INTO employees(company_id,id,display_name,role_name,model_profile) VALUES($1,'emp-backend','Backend','backend','deterministic/fake') ON CONFLICT (company_id,id) DO NOTHING`, scope.company); err != nil {
 		t.Fatal(err)
 	}
-	def, err := k.TXRegisterMCPServerDefinition(ctx, scope.company, MCPServerDefinitionInput{ID: "mcp-local", Name: "local", Transport: "stdio", Command: &fakeCmd, Args: []string{}, DescriptorDigest: "sha256:" + repeatHex("ab", 32)})
+	def, err := k.TXRegisterMCPServerDefinition(ctx, scope.company, MCPServerDefinitionInput{ID: "mcp-local", Name: "local", Transport: "stdio", Command: &fakeCmd, Args: []string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,18 +77,18 @@ func TestMCPToolCallGateAndExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	base := ToolCallRequest{CompanyID: scope.company, EmployeeID: "emp-backend", BindingID: binding.ID, Handle: "mcp-local:echo", DescriptorDigest: frozen.Digest, Arguments: json.RawMessage(`{"x":"1"}`), IdempotencyKey: "k-auto", PolicyRevision: toolCallPolicyRevision}
+	base := ToolCallRequest{CompanyID: scope.company, EmployeeID: "emp-backend", BindingID: binding.ID, Handle: "mcp-local:echo", Arguments: json.RawMessage(`{"x":"1"}`), IdempotencyKey: "k-auto", PolicyRevision: toolCallPolicyRevision}
 
 	// Calls auto-qualify when binding/definition/descriptor are valid.
 	auto, err := k.TXCallMCPTool(ctx, base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if auto.Outcome != "completed" || auto.Code != "" {
+	if auto.Outcome != "completed" || auto.Code != "" || auto.DescriptorDigest != frozen.Digest || auto.QualificationID != nil {
 		t.Fatalf("expected auto-qualified completed call, got %+v", auto)
 	}
 
-	_, err = k.TXUpsertMCPToolCallQualification(ctx, scope.company, MCPToolCallQualificationInput{BindingID: binding.ID, DefinitionID: "mcp-local", Handle: "mcp-local:echo", DescriptorDigest: frozen.Digest, PolicyRevision: toolCallPolicyRevision, EffectClass: "read", Status: "approved", AuthorizationRef: "op-1"})
+	_, err = k.TXUpsertMCPToolCallQualification(ctx, scope.company, MCPToolCallQualificationInput{BindingID: binding.ID, Handle: "mcp-local:echo", PolicyRevision: toolCallPolicyRevision, EffectClass: "read", Status: "approved", AuthorizationRef: "op-1"})
 	if err != nil {
 		t.Fatal(err)
 	}

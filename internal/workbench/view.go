@@ -68,6 +68,8 @@ type EmployeeStatusView struct {
 }
 
 type EmployeeSummary struct {
+	RecentTools         []string           `json:"recentTools,omitempty"`
+	TurnOutcome         string             `json:"turnOutcome,omitempty"`
 	EmployeeID          string             `json:"employeeId"`
 	DisplayName         string             `json:"displayName"`
 	Role                string             `json:"role"`
@@ -198,13 +200,14 @@ type ActivityEvent struct {
 }
 
 type OperatorInstructionView struct {
-	InstructionID string  `json:"instructionId"`
-	MissionID     string  `json:"missionId"`
-	TaskID        *string `json:"taskId"`
-	EmployeeID    *string `json:"employeeId"`
-	Content       string  `json:"content"`
-	State         string  `json:"state"`
-	CreatedAt     string  `json:"createdAt"`
+	Replies       []string `json:"replies,omitempty"`
+	InstructionID string   `json:"instructionId"`
+	MissionID     string   `json:"missionId"`
+	TaskID        *string  `json:"taskId"`
+	EmployeeID    *string  `json:"employeeId"`
+	Content       string   `json:"content"`
+	State         string   `json:"state"`
+	CreatedAt     string   `json:"createdAt"`
 }
 
 type CollaborationItem struct {
@@ -445,9 +448,13 @@ func presentationForEventKind(rawKind string) (string, string) {
 		return "workspace_updated", "info"
 	case strings.Contains(rawKind, "checkpoint"):
 		return "checkpoint_saved", "info"
-	case strings.Contains(rawKind, "artifact"):
+	case rawKind == "artifact.stage":
+		return "workspace_updated", "info"
+	case rawKind == "task.delivery" || strings.Contains(rawKind, "artifact"):
 		return "artifact_submitted", "info"
-	case strings.Contains(rawKind, "accept"):
+	case rawKind == "task.handoff.acceptance":
+		return "workspace_updated", "info"
+	case rawKind == "task.handoff.approve" || strings.Contains(rawKind, "accept"):
 		return "acceptance_passed", "success"
 	case strings.Contains(rawKind, "successor") || strings.Contains(rawKind, "handover"):
 		return "successor_resumed", "success"
@@ -482,14 +489,29 @@ func selectCurrentCheckpoint(rows []checkpointRow) checkpointRow {
 }
 
 func checkpointPrecedes(left, right checkpointRow) bool {
+	// Session epochs are scoped to employees and can decrease after a handoff.
+	leftStopped := left.SessionState == "stopped"
+	rightStopped := right.SessionState == "stopped"
+	if leftStopped != rightStopped {
+		return leftStopped
+	}
+	if left.SessionGeneration != right.SessionGeneration {
+		return left.SessionGeneration < right.SessionGeneration
+	}
 	if left.SessionEpoch != right.SessionEpoch {
 		return left.SessionEpoch < right.SessionEpoch
 	}
 	if left.WorkspaceRevision != right.WorkspaceRevision {
 		return left.WorkspaceRevision < right.WorkspaceRevision
 	}
+	if left.Superseded != right.Superseded {
+		return left.Superseded
+	}
 	if checkpointKindRank(left.Kind) != checkpointKindRank(right.Kind) {
 		return checkpointKindRank(left.Kind) < checkpointKindRank(right.Kind)
+	}
+	if left.Kind == "qualified" && (left.ArtifactID == "") != (right.ArtifactID == "") {
+		return right.ArtifactID != ""
 	}
 	return left.ID < right.ID
 }

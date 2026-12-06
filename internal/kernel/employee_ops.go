@@ -15,10 +15,13 @@ import (
 )
 
 type ToolResult struct {
-	Receipt *Receipt `json:"receipt,omitempty"`
-	Data    any      `json:"data,omitempty"`
-	Error   string   `json:"error,omitempty"`
-	Detail  string   `json:"detail,omitempty"`
+	OperatorInstructions json.RawMessage     `json:"operator_instructions,omitempty"`
+	PeerMessage          *MissionPeerMessage `json:"peer_message,omitempty"`
+	InboxError           string              `json:"inbox_error,omitempty"`
+	Receipt              *Receipt            `json:"receipt,omitempty"`
+	Data                 any                 `json:"data,omitempty"`
+	Error                string              `json:"error,omitempty"`
+	Detail               string              `json:"detail,omitempty"`
 }
 type CheckRunner interface {
 	Check(string, string) (runner.Report, error)
@@ -33,6 +36,7 @@ type EmployeeTools struct {
 	Phase          string
 	ReadOnly       bool
 	ProductSurface bool
+	Maintenance    *MaintenanceEmployeeTools
 }
 
 func strictArgs(raw []byte, v any) error {
@@ -69,6 +73,35 @@ func (t EmployeeTools) Call(ctx context.Context, name, callID string, raw []byte
 		}
 		return ToolResult{Data: budget, Error: "OUTCOME_UNKNOWN", Detail: budgetErr.Error()}
 	}
+	var notes []byte
+	if t.ProductSurface && !t.ReadOnly && name != "instruction_reply" {
+		err := t.Kernel.pool.QueryRow(ctx, `SELECT json_agg(n ORDER BY n.created_at,n.id) FROM (
+SELECT i.id,i.content,i.created_at `+instructionScope+`
+AND NOT EXISTS(SELECT 1 FROM instruction_replies r WHERE r.company_id=i.company_id AND r.instruction_id=i.id AND r.employee_id=$3)
+ORDER BY i.created_at,i.id LIMIT 4) n`, t.Binding.scope.company, t.Binding.task, t.Binding.employee).Scan(&notes)
+		if err != nil {
+			return ToolResult{Error: "INBOX_UNAVAILABLE"}
+		}
+		if len(notes) > 0 && (name == "task_submit" || name == "repository_verify" || name == "evolution_no_change") {
+			return ToolResult{Error: "INSTRUCTION_PENDING", Detail: "Review and reply with instruction_reply before submitting.", OperatorInstructions: notes}
+		}
+	}
+	result := t.executeTool(ctx, name, key, raw)
+	result.OperatorInstructions = notes
+	if t.ProductSurface && !t.ReadOnly && name != "peer_receive" && result.Error != "PEER_CHANGE_PENDING" {
+		// An inbox failure must preserve the outcome of the primary action.
+		message, err := t.inlinePeerMessage(ctx, key+"-inbox")
+		switch {
+		case err == nil:
+			result.PeerMessage = message
+		case !errors.Is(err, pgx.ErrNoRows):
+			result.InboxError = "Use peer_receive to check for pending messages."
+		}
+	}
+	return result
+}
+
+func (t EmployeeTools) executeTool(ctx context.Context, name, key string, raw []byte) ToolResult {
 	result, e := t.call(ctx, name, key, raw)
 	if e != nil {
 		if errors.Is(e, core.StaleEpoch) || errors.Is(e, core.Denied) {
@@ -92,7 +125,21 @@ func (t EmployeeTools) Call(ctx context.Context, name, callID string, raw []byte
 }
 func (t EmployeeTools) call(ctx context.Context, name, key string, raw []byte) (ToolResult, error) {
 	k, b := t.Kernel, t.Binding
+	if isMaintenanceTool(name) {
+		if !t.ProductSurface || t.ReadOnly || t.Maintenance == nil {
+			return ToolResult{}, core.Denied
+		}
+		return t.callMaintenanceTool(ctx, name, key, raw)
+	}
+	if t.Maintenance != nil && t.Maintenance.SupervisorPhase == "" && (name == "task_submit" || name == "artifact_submit") {
+		return ToolResult{Error: "MAINTENANCE_CHECK_REQUIRED", Detail: "Use repository_verify to submit a tested source candidate."}, nil
+	}
 	switch name {
+	case "instruction_reply", "team_list", "skills_list", "skill_load", "skill_reference", "mcp_list", "mcp_describe", "mcp_call", "peer_send", "peer_receive":
+		if !t.ProductSurface || t.ReadOnly {
+			return ToolResult{}, core.Denied
+		}
+		return t.callMissionTool(ctx, name, key, raw)
 	case "work_current", "context_read", "workspace_read":
 		var args struct{}
 		if e := strictArgs(raw, &args); e != nil {
@@ -101,6 +148,9 @@ func (t EmployeeTools) call(ctx context.Context, name, key string, raw []byte) (
 		h, e := k.Handover(ctx, b)
 		if name == "workspace_read" {
 			return ToolResult{Data: h.Workspace}, e
+		}
+		if t.Maintenance != nil && t.Maintenance.SupervisorPhase == "review" {
+			h.Task.FlowNote = t.Maintenance.reviewNote(h.Task.FlowNote) + "\nRead repository_evidence for patch and check results."
 		}
 		return ToolResult{Data: h}, e
 	case "workspace_replace":
@@ -199,6 +249,9 @@ func (t EmployeeTools) call(ctx context.Context, name, key string, raw []byte) (
 		}
 		r, delivery, e := k.TXSubmitTaskDelivery(ctx, b, h.Task, key, []byte(h.Workspace.Content))
 		if e != nil {
+			if errors.Is(e, errPeerChangePending) {
+				return t.deferredSubmission(ctx, r)
+			}
 			if rejection, code := productDeliveryCodeRejection(e); code != "" {
 				return ToolResult{Data: rejection, Error: code.Error()}, nil
 			}
@@ -218,6 +271,9 @@ func (t EmployeeTools) call(ctx context.Context, name, key string, raw []byte) (
 			}
 			r, delivery, e := k.TXSubmitTaskDelivery(ctx, b, h.Task, key, []byte(h.Workspace.Content))
 			if e != nil {
+				if errors.Is(e, errPeerChangePending) {
+					return t.deferredSubmission(ctx, r)
+				}
 				if rejection, code := productDeliveryCodeRejection(e); code != "" {
 					return ToolResult{Data: rejection, Error: code.Error()}, nil
 				}
@@ -297,8 +353,10 @@ func (k *Kernel) txCheckpoint(ctx context.Context, b Binding, key string, c Chec
 	if c.Kind == CheckpointProgress && c.NextAction == "" {
 		return Receipt{}, core.Malformed
 	}
-	if rejection, code := validateEvidenceRefs(c.EvidenceRefs); code != "" {
-		return Receipt{}, peerToolError{Code: code, Rejection: rejection}
+	if !product || c.Kind != CheckpointProgress || len(c.EvidenceRefs) != 0 {
+		if rejection, code := validateEvidenceRefs(c.EvidenceRefs); code != "" {
+			return Receipt{}, peerToolError{Code: code, Rejection: rejection}
+		}
 	}
 	return k.TXWrite(ctx, b.scope, &b, key, "work.checkpoint", c, func(tx pgx.Tx) (Receipt, error) {
 		var digest string

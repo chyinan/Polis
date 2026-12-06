@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -131,9 +132,16 @@ type ProcessLaunchEvidence struct {
 	PreLaunchLifecycle   []string               `json:"pre_launch_lifecycle"`
 }
 
-func NewProcessLaunchSpec(argv, environment []string, workingDirectory string, directories ProcessLaunchDirectories) (ProcessLaunchSpec, error) {
+func validateLaunchArgv(argv []string) error {
 	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
-		return ProcessLaunchSpec{}, &LaunchFailure{Phase: LaunchPhaseValidate, ReasonCode: LaunchReasonInvalidArgument, SafeMessage: "executable argument is required"}
+		return &LaunchFailure{Phase: LaunchPhaseValidate, ReasonCode: LaunchReasonInvalidArgument, SafeMessage: "executable argument is required"}
+	}
+	return nil
+}
+
+func NewProcessLaunchSpec(argv, environment []string, workingDirectory string, directories ProcessLaunchDirectories) (ProcessLaunchSpec, error) {
+	if err := validateLaunchArgv(argv); err != nil {
+		return ProcessLaunchSpec{}, err
 	}
 	flags := []string{"windows_hide_window"}
 	groupPolicy := "windows_process_handle"
@@ -270,11 +278,14 @@ func NewLaunchFailure(phase, reason string, cause error, processCreated bool, pi
 
 func ClassifyProcessCreateFailure(err error, workingDirectory string) *LaunchFailure {
 	if workingDirectory != "" && errors.Is(err, os.ErrNotExist) {
-		return NewLaunchFailure(LaunchPhaseWorkingDirectory, LaunchReasonCWDMissing, err, false, 0)
+		// The directory can disappear after the preflight check.
+		if _, statErr := os.Stat(workingDirectory); errors.Is(statErr, os.ErrNotExist) {
+			return NewLaunchFailure(LaunchPhaseWorkingDirectory, LaunchReasonCWDMissing, err, false, 0)
+		}
 	}
 	code := osErrorCode(err)
 	switch {
-	case errors.Is(err, os.ErrNotExist) || errorCodeIs(code, 2, 3, 193):
+	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) || errorCodeIs(code, 2, 3, 193):
 		return NewLaunchFailure(LaunchPhaseProcessCreate, LaunchReasonExecutableMissing, err, false, 0)
 	case errors.Is(err, os.ErrPermission) || errorCodeIs(code, 5, 13):
 		return NewLaunchFailure(LaunchPhaseProcessCreate, LaunchReasonAccessDenied, err, false, 0)

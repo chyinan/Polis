@@ -65,7 +65,7 @@ func (r Registry) Validate(binding *Binding, content string) Result {
 	if _, available := r.validators[key]; !available {
 		return resultFor(binding, StatusValidatorUnavailable, "validator_unavailable", "The Task's configured validator is unavailable; use a supported acceptance contract or restore its validator revision.")
 	}
-	if binding.TaskID == "" || binding.MissionID == "" || ValidateContract(&binding.Contract) != nil || binding.ConfigurationDigest == "" || ConfigurationDigest(*binding) != binding.ConfigurationDigest {
+	if !ValidBindingIntegrity(binding) {
 		return resultFor(binding, StatusInfrastructureError, "binding_integrity_error", "The persisted Task validation binding is incomplete or its configuration digest does not match; contact the controller.")
 	}
 	findings := make([]Finding, 0)

@@ -32,8 +32,8 @@ func (k *Kernel) TXCreateCompany(ctx context.Context, id string) (Scope, error) 
 		return scope, e
 	}
 	for _, emp := range organization.DefaultRoster() {
-		_, e = tx.Exec(ctx, `INSERT INTO employees(company_id,id,display_name,role_name,model_profile,enabled)
-VALUES($1,$2,$3,$4,$5,true) ON CONFLICT DO NOTHING`, id, emp.ID, emp.DisplayName, emp.Role, emp.ModelProfile)
+		_, e = tx.Exec(ctx, `INSERT INTO employees(company_id,id,display_name,role_name,model_profile,standby,enabled)
+VALUES($1,$2,$3,$4,$5,$6,true) ON CONFLICT DO NOTHING`, id, emp.ID, emp.DisplayName, emp.Role, emp.ModelProfile, emp.Standby)
 		if e != nil {
 			return scope, e
 		}
@@ -67,29 +67,34 @@ func (k *Kernel) TXCreateMissionGoalWithAcceptance(ctx context.Context, s Scope,
 		Goal               string
 		AcceptanceContract *taskvalidation.AcceptanceContract
 	}{title, goal, acceptance}, func(tx pgx.Tx) (Receipt, error) {
-		id := newID()
-		var acceptanceJSON []byte
-		var err error
-		if acceptance != nil {
-			acceptanceJSON, err = json.Marshal(acceptance)
-			if err != nil {
-				return Receipt{}, err
-			}
-		}
-		_, err = tx.Exec(ctx, "INSERT INTO missions(company_id,id,title,goal,contract,acceptance_contract) VALUES($1,$2,$3,$4,$5,$6)", s.company, id, title, goal, core.Contract, acceptanceJSON)
-		return Receipt{ID: id, Status: "draft"}, err
+		return insertMissionGoal(ctx, tx, s, title, goal, acceptance)
 	})
+}
+
+func insertMissionGoal(ctx context.Context, tx pgx.Tx, s Scope, title, goal string, acceptance *taskvalidation.AcceptanceContract) (Receipt, error) {
+	id := newID()
+	var acceptanceJSON []byte
+	var err error
+	if acceptance != nil {
+		acceptanceJSON, err = json.Marshal(acceptance)
+		if err != nil {
+			return Receipt{}, err
+		}
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO missions(company_id,id,title,goal,contract,acceptance_contract) VALUES($1,$2,$3,$4,$5,$6)", s.company, id, title, goal, core.Contract, acceptanceJSON)
+	return Receipt{ID: id, Status: "draft"}, err
 }
 
 type MissionDetails struct {
 	ID, Title, Goal, State string
+	Collaborative          bool
 	AcceptanceContract     *taskvalidation.AcceptanceContract
 }
 
 func (k *Kernel) MissionDetails(ctx context.Context, s Scope, id string) (MissionDetails, error) {
 	var details MissionDetails
 	var acceptanceJSON []byte
-	err := k.pool.QueryRow(ctx, "SELECT id,title,goal,state,acceptance_contract FROM missions WHERE company_id=$1 AND id=$2", s.company, id).Scan(&details.ID, &details.Title, &details.Goal, &details.State, &acceptanceJSON)
+	err := k.pool.QueryRow(ctx, "SELECT id,title,goal,state,collaborative,acceptance_contract FROM missions WHERE company_id=$1 AND id=$2", s.company, id).Scan(&details.ID, &details.Title, &details.Goal, &details.State, &details.Collaborative, &acceptanceJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MissionDetails{}, core.OutOfScope
 	}
@@ -104,6 +109,13 @@ func (k *Kernel) MissionDetails(ctx context.Context, s Scope, id string) (Missio
 }
 
 func (k *Kernel) TXPrepareProductTask(ctx context.Context, s Scope, missionID, goal, key string) (Task, error) {
+	return k.PrepareAssignedProductTask(ctx, s, missionID, goal, key, core.EmployeeBackendID)
+}
+
+func (k *Kernel) PrepareAssignedProductTask(ctx context.Context, s Scope, missionID, goal, key, owner string) (Task, error) {
+	if !core.IsProductProviderExecutableTask(core.TaskKindCompat, owner) {
+		return Task{}, core.Malformed
+	}
 	if !core.ValidID(missionID) || strings.TrimSpace(goal) == "" || len(goal) > core.MaxContent {
 		return Task{}, core.Malformed
 	}
@@ -116,11 +128,8 @@ func (k *Kernel) TXPrepareProductTask(ctx context.Context, s Scope, missionID, g
 		Mission string
 		Digest  string
 	}{missionID, digest}, func(tx pgx.Tx) (Receipt, error) {
-		var state string
-		var acceptanceJSON []byte
-		if err := tx.QueryRow(ctx, "SELECT state,acceptance_contract FROM missions WHERE company_id=$1 AND id=$2", s.company, missionID).Scan(&state, &acceptanceJSON); errors.Is(err, pgx.ErrNoRows) {
-			return Receipt{}, core.OutOfScope
-		} else if err != nil {
+		state, acceptanceJSON, err := readDispatchableMission(ctx, tx, s, missionID, true, owner)
+		if err != nil {
 			return Receipt{}, err
 		} else if state != "active" {
 			return Receipt{}, core.ConflictError{Reason: "mission is not active", CurrentState: state}
@@ -132,19 +141,11 @@ func (k *Kernel) TXPrepareProductTask(ctx context.Context, s Scope, missionID, g
 				return Receipt{}, core.Integrity
 			}
 		}
-		var bootstrapID string
-		if err := tx.QueryRow(ctx, "SELECT id FROM tasks WHERE company_id=$1 AND mission_id=$2 AND kind=$3 AND state='ready' LIMIT 1", s.company, missionID, core.TaskKindBootstrapPlan).Scan(&bootstrapID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return Receipt{}, core.ConflictError{Reason: "mission bootstrap task is not ready", CurrentState: "unavailable"}
-			}
-			return Receipt{}, err
-		}
-		plan := []byte(`{"template":"product-task@2","owner":"emp-backend","dependencies":[],"ambiguities":[]}`)
-		if _, err := tx.Exec(ctx, "UPDATE tasks SET state='completed',plan=$3 WHERE company_id=$1 AND id=$2", s.company, bootstrapID, plan); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE tasks SET state='completed',plan=jsonb_build_object('template','company-roster') WHERE company_id=$1 AND mission_id=$2 AND kind='bootstrap_plan' AND state='ready'", s.company, missionID); err != nil {
 			return Receipt{}, err
 		}
 		taskID := newID()
-		if _, err := tx.Exec(ctx, "INSERT INTO tasks(company_id,id,mission_id,owner,kind) VALUES($1,$2,$3,$4,$5)", s.company, taskID, missionID, core.EmployeeBackendID, core.TaskKindCompat); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO tasks(company_id,id,mission_id,owner,kind) VALUES($1,$2,$3,$4,$5)", s.company, taskID, missionID, owner, core.TaskKindCompat); err != nil {
 			return Receipt{}, err
 		}
 		validationBinding, err := taskvalidation.Bind(taskID, missionID, acceptance)
@@ -164,32 +165,15 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, s.company, taskID, missionID, validationBindin
 		if _, err := tx.Exec(ctx, "INSERT INTO worker_workspaces(company_id,task_id,digest) VALUES($1,$2,$3)", s.company, taskID, digest); err != nil {
 			return Receipt{}, err
 		}
+		if err = k.prepareManagerPlan(ctx, tx, s, missionID, taskID, owner, goal); err != nil {
+			return Receipt{}, err
+		}
 		return Receipt{ID: taskID, Status: "ready"}, nil
 	})
 	if err != nil {
 		return Task{}, err
 	}
 	return k.taskByID(ctx, s, receipt.ID)
-}
-
-func productProviderTasksTx(ctx context.Context, tx pgx.Tx, scope Scope, missionID string) ([]Task, error) {
-	rows, err := tx.Query(ctx, "SELECT id,mission_id,owner,kind,state,generation FROM tasks WHERE company_id=$1 AND mission_id=$2 ORDER BY id", scope.company, missionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	providerTasks := make([]Task, 0, 1)
-	for rows.Next() {
-		var task Task
-		if err = rows.Scan(&task.ID, &task.Mission, &task.Owner, &task.Kind, &task.State, &task.Generation); err != nil {
-			return nil, err
-		}
-		if task.IsProductProviderExecutable() {
-			providerTasks = append(providerTasks, task)
-		}
-	}
-	return providerTasks, rows.Err()
 }
 
 func (k *Kernel) taskByID(ctx context.Context, s Scope, id string) (Task, error) {
@@ -212,9 +196,37 @@ func missionState(ctx context.Context, tx pgx.Tx, s Scope, id string) (string, e
 	}
 	return state, e
 }
+
+// Check the group mandate in the same database snapshot as the mission state.
+// Archived and pre-mandate repairs may still need cancellation, so this check
+// applies only when activating a mission or dispatching one of its workers.
+func readDispatchableMission(ctx context.Context, tx pgx.Tx, s Scope, id string, permitsRepair bool, employeeID string) (string, []byte, error) {
+	var state string
+	var acceptance []byte
+	var allowed bool
+	err := tx.QueryRow(ctx, `SELECT m.state,m.acceptance_contract, c.id IS NULL OR
+ (co.self_evolution AND co.state='active' AND $3 AND ($4='' OR c.employee_id=$4)
+ AND (NOT c.is_evolution OR (co.evolution_enabled AND co.evolution_base_commit=c.base_commit AND EXISTS (
+  SELECT 1 FROM employees e JOIN employees boss ON boss.company_id=e.company_id AND boss.id=e.manager_id AND boss.enabled
+  WHERE e.company_id=c.company_id AND e.id=c.employee_id AND e.enabled AND NOT e.standby))))
+FROM missions m JOIN companies co ON co.id=m.company_id
+LEFT JOIN maintenance_cases c ON c.company_id=m.company_id AND c.mission_id=m.id
+WHERE m.company_id=$1 AND m.id=$2`, s.company, id, permitsRepair, employeeID).Scan(&state, &acceptance, &allowed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, core.OutOfScope
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if !allowed {
+		return "", nil, core.Denied
+	}
+	return state, acceptance, nil
+}
+
 func (k *Kernel) TXStartMission(ctx context.Context, s Scope, id, key string) (Receipt, error) {
 	return k.TXWrite(ctx, s, nil, key, "mission.start", id, func(tx pgx.Tx) (Receipt, error) {
-		state, e := missionState(ctx, tx, s, id)
+		state, _, e := readDispatchableMission(ctx, tx, s, id, false, "")
 		if e != nil {
 			return Receipt{}, e
 		}
@@ -239,14 +251,21 @@ func (k *Kernel) TXStartMission(ctx context.Context, s Scope, id, key string) (R
 		if e != nil {
 			return Receipt{}, e
 		}
-		_, e = tx.Exec(ctx, "INSERT INTO tasks(company_id,id,mission_id,owner,kind) VALUES($1,$2,$3,$4,$5)", s.company, newID(), id, core.EmployeePlanningID, core.TaskKindBootstrapPlan)
+		_, e = tx.Exec(ctx, "INSERT INTO tasks(company_id,id,mission_id,owner,kind) SELECT company_id,$2,$3,id,'bootstrap_plan' FROM employees WHERE company_id=$1 AND enabled ORDER BY (id='emp-planning') DESC,id LIMIT 1", s.company, newID(), id)
 		return Receipt{ID: activation, Status: "active"}, e
 	})
 }
 
 func (k *Kernel) TXStartMissionCommand(ctx context.Context, s Scope, id, key string) (Receipt, error) {
-	return k.TXWrite(ctx, s, nil, key, "mission.start", id, func(tx pgx.Tx) (Receipt, error) {
-		state, err := missionState(ctx, tx, s, id)
+	return k.StartMissionWithWorkers(ctx, s, id, key, false)
+}
+func (k *Kernel) StartMissionWithWorkers(ctx context.Context, s Scope, id, key string, collaborative bool) (Receipt, error) {
+	var input any = id
+	if collaborative {
+		input = []string{id, "collaborative"}
+	}
+	return k.TXWrite(ctx, s, nil, key, "mission.start", input, func(tx pgx.Tx) (Receipt, error) {
+		state, _, err := readDispatchableMission(ctx, tx, s, id, !collaborative, "")
 		if err != nil {
 			return Receipt{}, err
 		}
@@ -261,10 +280,10 @@ func (k *Kernel) TXStartMissionCommand(ctx context.Context, s Scope, id, key str
 			return Receipt{}, core.ConflictError{Reason: "company already has an active mission", CurrentState: "occupied"}
 		}
 		activation := newID()
-		if _, err = tx.Exec(ctx, "UPDATE missions SET state='active',activation_id=$3 WHERE company_id=$1 AND id=$2", s.company, id, activation); err != nil {
+		if _, err = tx.Exec(ctx, "UPDATE missions SET state='active',activation_id=$3,collaborative=$4 WHERE company_id=$1 AND id=$2", s.company, id, activation, collaborative); err != nil {
 			return Receipt{}, err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO tasks(company_id,id,mission_id,owner,kind) VALUES($1,$2,$3,$4,$5)", s.company, newID(), id, core.EmployeePlanningID, core.TaskKindBootstrapPlan)
+		_, err = tx.Exec(ctx, "INSERT INTO tasks(company_id,id,mission_id,owner,kind) SELECT company_id,$2,$3,id,'bootstrap_plan' FROM employees WHERE company_id=$1 AND enabled ORDER BY (id='emp-planning') DESC,id LIMIT 1", s.company, newID(), id)
 		return Receipt{ID: id, Status: "active"}, err
 	})
 }
@@ -342,7 +361,7 @@ func (k *Kernel) BindFake(ctx context.Context, s Scope, employee string) (Bindin
 }
 func taskRow(ctx context.Context, tx pgx.Tx, s Scope, id string) (Task, error) {
 	var t Task
-	e := tx.QueryRow(ctx, "SELECT id,mission_id,owner,kind,state,generation FROM tasks WHERE company_id=$1 AND id=$2", s.company, id).Scan(&t.ID, &t.Mission, &t.Owner, &t.Kind, &t.State, &t.Generation)
+	e := tx.QueryRow(ctx, "SELECT id,mission_id,owner,kind,state,generation,flow_phase,flow_note FROM tasks WHERE company_id=$1 AND id=$2", s.company, id).Scan(&t.ID, &t.Mission, &t.Owner, &t.Kind, &t.State, &t.Generation, &t.FlowPhase, &t.FlowNote)
 	if errors.Is(e, pgx.ErrNoRows) {
 		e = core.OutOfScope
 	}
@@ -395,7 +414,7 @@ func (k *Kernel) TXClaim(ctx context.Context, b Binding) (Task, error) {
 		return Task{}, e
 	}
 	var t Task
-	e = tx.QueryRow(ctx, `SELECT t.id,t.mission_id,t.owner,t.kind,t.state,t.generation FROM tasks t JOIN missions m ON m.company_id=t.company_id AND m.id=t.mission_id WHERE t.company_id=$1 AND t.owner=$2 AND t.kind IN ('bootstrap_plan','compute','peer_backend','peer_frontend') AND t.state='ready' AND m.state='active' AND NOT EXISTS(SELECT 1 FROM tasks x WHERE x.company_id=t.company_id AND x.owner=t.owner AND x.state='working') ORDER BY t.id LIMIT 1`, b.scope.company, b.employee).Scan(&t.ID, &t.Mission, &t.Owner, &t.Kind, &t.State, &t.Generation)
+	e = tx.QueryRow(ctx, `SELECT t.id,t.mission_id,t.owner,t.kind,t.state,t.generation FROM tasks t JOIN missions m ON m.company_id=t.company_id AND m.id=t.mission_id WHERE t.company_id=$1 AND t.owner=$2 AND t.kind IN ('bootstrap_plan','compute','peer_backend','peer_frontend') AND t.state='ready' AND m.state='active' AND NOT EXISTS(SELECT 1 FROM tasks x WHERE x.company_id=t.company_id AND x.owner=t.owner AND x.state='working') ORDER BY t.id LIMIT 1`, b.scope.company, b.employee).Scan(&t.ID, &t.Mission, &t.Owner, &t.Kind, &t.State, &t.Generation, &t.FlowPhase, &t.FlowNote)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return Task{}, core.Denied
 	}

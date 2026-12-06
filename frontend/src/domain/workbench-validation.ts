@@ -9,6 +9,7 @@ import type {
   AttentionItem,
   AcceptanceContract,
   CompanyOverviewView,
+  EmployeeModelCatalog,
   CompanySummaryView,
   CapabilityCatalogView,
   CodexModelCatalogView,
@@ -95,6 +96,8 @@ function isCompanySummary(value: unknown): value is CompanySummaryView {
     && hasString(value, 'id')
     && hasString(value, 'name')
     && hasString(value, 'workspaceRoot')
+    && (value.selfEvolution === undefined || typeof value.selfEvolution === 'boolean')
+    && (value.mandate === undefined || typeof value.mandate === 'string')
     && isOneOf(value.state, ['active', 'archived'])
     && Array.isArray(value.roster)
     && value.roster.every(employee => isEmployeeDraft(employee));
@@ -524,6 +527,17 @@ export function validateCodexModelCatalog(value: unknown): ValidationResult<Code
   return {success: true, value};
 }
 
+export function validateEmployeeModelCatalog(value: unknown): ValidationResult<EmployeeModelCatalog> {
+  if (!isRecord(value) || typeof value.defaultProvider !== 'string' || typeof value.defaultModel !== 'string' ||
+      !Array.isArray(value.providers) || !value.providers.every(group =>
+        isRecord(group) && isOneOf(group.provider, ['codex', 'opencode']) &&
+        (group.unavailable === undefined || typeof group.unavailable === 'string') &&
+        Array.isArray(group.models) && group.models.every(isCodexModelOption))) {
+    return {success: false, issues: [{path: '', message: '员工模型目录格式无效'}]};
+  }
+  return {success: true, value: value as EmployeeModelCatalog};
+}
+
 export function validateOperatorInstructions(value: unknown): ValidationResult<ReadonlyArray<OperatorInstructionView>> {
   if (!Array.isArray(value)) {
     return {success: false, issues: [{path: '', message: 'operator instructions response is not an array'}]};
@@ -538,6 +552,9 @@ export function validateOperatorInstructions(value: unknown): ValidationResult<R
 }
 
 export function validateOperatorInstructionReceipt(value: unknown): ValidationResult<OperatorInstructionReceipt> {
+  if (isRecord(value)) {
+    value = {...value, taskId: value.taskId ?? null, employeeId: value.employeeId ?? null, createdAt: value.createdAt ?? value.acceptedAt};
+  }
   if (!isRecord(value) || !isOperatorInstruction(value)) {
     return {success: false, issues: [{path: '', message: 'operator instruction receipt contains an unknown or malformed field'}]};
   }
@@ -601,7 +618,7 @@ function isMCPServerDefinition(value: unknown): boolean {
     && isNullableString(value.command)
     && Array.isArray(value.args)
     && value.args.every(item => typeof item === 'string')
-    && hasString(value, 'descriptorDigest')
+    && typeof value.descriptorDigest === 'string'
     && isOneOf(value.status, ['unverified', 'candidate', 'approved', 'revoked'])
     && isRecord(value.qualification)
     && hasString(value, 'createdAt');

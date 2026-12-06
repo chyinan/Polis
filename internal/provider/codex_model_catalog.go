@@ -8,13 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
 
 	"polis/internal/codex"
-	"polis/internal/runner"
 )
 
 type CodexReasoningEffortOption struct {
@@ -68,7 +66,7 @@ func (r *CodexModelCatalogReader) ListModels(ctx context.Context) (catalog Codex
 			err = fmt.Errorf("failed to clean temporary Codex catalog workspace: %w", cleanupErr)
 		}
 	}()
-	config, err := prepareCodexModelCatalogRuntime(ctx, r.config, filepath.Join(root, "controlled-runtime"))
+	config, err := ResolveLocalCodexRuntime(ctx, r.config)
 	if err != nil {
 		return CodexModelCatalog{}, err
 	}
@@ -102,14 +100,14 @@ func (r *CodexModelCatalogReader) ListModels(ctx context.Context) (catalog Codex
 	if err = session.Initialize(listCtx, config.TransportPolicy); err != nil {
 		return CodexModelCatalog{}, fmt.Errorf("failed to initialize Codex model catalog: %w", err)
 	}
-	catalog, err = listCodexModels(listCtx, session.client)
+	catalog, err = listCodexModels(listCtx, session.client.Request)
 	if err != nil {
 		return CodexModelCatalog{}, err
 	}
 	return catalog, nil
 }
 
-func prepareCodexModelCatalogRuntime(ctx context.Context, config CodexRuntimeConfig, stagingRoot string) (CodexRuntimeConfig, error) {
+func ResolveLocalCodexRuntime(ctx context.Context, config CodexRuntimeConfig) (CodexRuntimeConfig, error) {
 	if config.AuthFile == "" {
 		authFile, err := defaultCodexAuthFile()
 		if err != nil {
@@ -120,7 +118,7 @@ func prepareCodexModelCatalogRuntime(ctx context.Context, config CodexRuntimeCon
 	if _, err := os.Stat(config.AuthFile); err != nil {
 		return CodexRuntimeConfig{}, fmt.Errorf("Codex authentication file is unavailable: %w", err)
 	}
-	if config.RuntimeManifestPath != "" {
+	if config.RuntimeManifestPath != "" || config.BinarySHA256 != "" || config.HelperSHA256 != "" {
 		bound, err := BindCodexRuntimeConfig(config)
 		if err != nil {
 			return CodexRuntimeConfig{}, fmt.Errorf("Codex runtime identity is unavailable: %w", err)
@@ -128,28 +126,12 @@ func prepareCodexModelCatalogRuntime(ctx context.Context, config CodexRuntimeCon
 		return bound, nil
 	}
 	if config.Binary == "" {
-		binary, helper, err := discoverInstalledCodex()
+		binary, helper, err := discoverInstalledCodexForAccount(ctx)
 		if err != nil {
 			return CodexRuntimeConfig{}, err
 		}
 		config.Binary = binary
 		config.HelperBinary = helper
-	}
-	if adjacentManifest := runtimeManifestAdjacentTo(config.Binary); adjacentManifest != "" {
-		if _, err := os.Stat(adjacentManifest); err == nil {
-			config.RuntimeManifestPath = adjacentManifest
-			bound, bindErr := BindCodexRuntimeConfig(config)
-			if bindErr != nil {
-				return CodexRuntimeConfig{}, fmt.Errorf("Codex runtime identity is unavailable: %w", bindErr)
-			}
-			return bound, nil
-		}
-	}
-	if runtime.GOOS != "windows" {
-		return CodexRuntimeConfig{}, errors.New("Codex model discovery requires a controlled Windows runtime manifest")
-	}
-	if config.HelperBinary == "" {
-		config.HelperBinary = runner.NativeCodeModeHostPath(config.Binary)
 	}
 	actualVersion, err := readCodexBinaryVersion(ctx, config.Binary)
 	if err != nil {
@@ -158,21 +140,8 @@ func prepareCodexModelCatalogRuntime(ctx context.Context, config CodexRuntimeCon
 	if config.ExpectedVersion != "" && normalizeProviderRuntimeVersion(config.ExpectedVersion) != normalizeProviderRuntimeVersion(actualVersion) {
 		return CodexRuntimeConfig{}, fmt.Errorf("configured Codex version %q does not match installed version %q", config.ExpectedVersion, actualVersion)
 	}
-	manifest, err := runner.StageWindowsRuntimeArtifact(config.Binary, config.HelperBinary, stagingRoot, actualVersion, "", "", "codex_model_catalog_only")
-	if err != nil {
-		return CodexRuntimeConfig{}, fmt.Errorf("failed to stage the installed Codex runtime for model discovery: %w", err)
-	}
-	config.RuntimeManifestPath = manifest.ManifestPath
-	config.Binary = manifest.CodexBinaryStagedPath
-	config.HelperBinary = manifest.CodeModeHostStagedPath
-	config.BinarySHA256 = manifest.CodexBinarySHA256
-	config.HelperSHA256 = manifest.CodeModeHostSHA256
-	config.ExpectedVersion = manifest.CodexVersion
-	bound, err := BindCodexRuntimeConfig(config)
-	if err != nil {
-		return CodexRuntimeConfig{}, fmt.Errorf("staged Codex runtime identity is unavailable: %w", err)
-	}
-	return bound, nil
+	config.ExpectedVersion = normalizeProviderRuntimeVersion(actualVersion)
+	return config, nil
 }
 
 func discoverInstalledCodex() (string, string, error) {
@@ -246,7 +215,7 @@ type codexModelListItem struct {
 	SupportedReasoningEfforts []CodexReasoningEffortOption `json:"supportedReasoningEfforts"`
 }
 
-func listCodexModels(ctx context.Context, client *codex.Client) (CodexModelCatalog, error) {
+func listCodexModels(ctx context.Context, request func(context.Context, string, any) (json.RawMessage, error)) (CodexModelCatalog, error) {
 	const pageLimit = 100
 	const maxPages = 100
 
@@ -259,7 +228,7 @@ func listCodexModels(ctx context.Context, client *codex.Client) (CodexModelCatal
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
-		raw, err := client.Request(ctx, "model/list", params)
+		raw, err := request(ctx, "model/list", params)
 		if err != nil {
 			return CodexModelCatalog{}, fmt.Errorf("failed to query Codex model/list: %w", err)
 		}
@@ -272,13 +241,17 @@ func listCodexModels(ctx context.Context, client *codex.Client) (CodexModelCatal
 			if modelID == "" {
 				modelID = strings.TrimSpace(item.ID)
 			}
-			if item.Hidden || modelID == "" || strings.TrimSpace(item.DisplayName) == "" {
+			if item.Hidden || modelID == "" {
 				continue
 			}
 			if _, exists := seenModels[modelID]; exists {
 				continue
 			}
 			seenModels[modelID] = struct{}{}
+			displayName := strings.TrimSpace(item.DisplayName)
+			if displayName == "" {
+				displayName = modelID
+			}
 			efforts := make([]CodexReasoningEffortOption, 0, len(item.SupportedReasoningEfforts))
 			for _, effort := range item.SupportedReasoningEfforts {
 				if value := strings.TrimSpace(effort.ReasoningEffort); value != "" {
@@ -287,7 +260,7 @@ func listCodexModels(ctx context.Context, client *codex.Client) (CodexModelCatal
 			}
 			models = append(models, CodexModelOption{
 				Model:                     modelID,
-				DisplayName:               strings.TrimSpace(item.DisplayName),
+				DisplayName:               displayName,
 				Description:               strings.TrimSpace(item.Description),
 				IsDefault:                 item.IsDefault,
 				DefaultReasoningEffort:    strings.TrimSpace(item.DefaultReasoningEffort),

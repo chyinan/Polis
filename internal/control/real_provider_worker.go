@@ -3,72 +3,44 @@ package control
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"polis/internal/codex"
+	"polis/internal/core"
 	"polis/internal/kernel"
+	"polis/internal/maintenance"
+	"polis/internal/organization"
 	"polis/internal/provider"
 	"polis/internal/runner"
 )
 
 type RealProviderWorkerAdapter struct {
-	runtime provider.Runtime
-	kernel  *kernel.Kernel
-	mu      sync.Mutex
-	workers map[string]*providerWorker
+	localCodex *provider.CodexRuntimeConfig
+	runtime    provider.Runtime
+	kernel     *kernel.Kernel
+	mu         sync.Mutex
+	workers    map[string]*providerWorker
+	dispatchMu sync.Mutex
 }
 
 type providerWorker struct {
-	binding       kernel.Binding
-	authorization provider.ExecutionAuthorization
-	reservation   provider.Reservation
-	session       provider.Session
-	cancel        context.CancelFunc
-	cleanupOnce   sync.Once
-	done          chan struct{}
-	ready         chan struct{}
-	readyOnce     sync.Once
-	readyErr      error
-	mu            sync.Mutex
-	cleanupErr    error
-}
-
-func (w *providerWorker) signalReady(err error) {
-	w.readyOnce.Do(func() {
-		w.mu.Lock()
-		w.readyErr = err
-		w.mu.Unlock()
-		close(w.ready)
-	})
-}
-
-// BusinessContextPreflightResult is the zero-provider proof for the real
-// product business binding. It intentionally stops before any reservation or
-// turn and is only valid for a local qualification runtime.
-type BusinessContextPreflightResult struct {
-	CompanyID             string
-	MissionID             string
-	TaskID                string
-	SessionID             string
-	Epoch                 int64
-	Incarnation           string
-	ProcessPID            int
-	ProcessExited         bool
-	ProcessStarted        bool
-	InitializePassed      bool
-	ThreadStarted         bool
-	RegisteredToolCount   int
-	RegisteredToolDigest  string
-	BusinessBindingPassed bool
-	CleanStop             bool
-	ProviderReservations  int
-	ActiveReservations    int
-	ClosedReservations    int
-	ProviderEgress        int
-	Initialization        codex.InitializeLifecycleEvidence
+	flowTask         kernel.Task
+	maintenanceTools *kernel.MaintenanceEmployeeTools
+	runtime          provider.Runtime
+	binding          kernel.Binding
+	authorization    provider.ExecutionAuthorization
+	reservation      provider.Reservation
+	session          provider.Session
+	cancel           context.CancelFunc
+	cleanupOnce      sync.Once
+	done             chan struct{}
+	mu               sync.Mutex
+	cleanupErr       error
 }
 
 func NewRealProviderWorkerAdapter(runtime *kernel.Kernel, providerRuntime provider.Runtime) (*RealProviderWorkerAdapter, error) {
@@ -78,206 +50,218 @@ func NewRealProviderWorkerAdapter(runtime *kernel.Kernel, providerRuntime provid
 	return &RealProviderWorkerAdapter{runtime: providerRuntime, kernel: runtime, workers: make(map[string]*providerWorker)}, nil
 }
 
-// NewRealProviderWorkerLaunchQualificationAdapter keeps the exact real
-// adapter/runtime boundary available for local no-turn process qualification.
-// It intentionally has no kernel and cannot start a business WorkerSession.
-func NewRealProviderWorkerLaunchQualificationAdapter(providerRuntime provider.Runtime) (*RealProviderWorkerAdapter, error) {
-	if providerRuntime == nil {
-		return nil, errors.New("real provider launch qualification runtime is incomplete")
+// The desktop keeps the default transport until the company saves a local provider.
+func NewLocalWorkerAdapter(k *kernel.Kernel, initial provider.Runtime, config provider.CodexRuntimeConfig) (*RealProviderWorkerAdapter, error) {
+	a, err := NewRealProviderWorkerAdapter(k, initial)
+	if err == nil {
+		a.localCodex = &config
 	}
-	return &RealProviderWorkerAdapter{runtime: providerRuntime, workers: make(map[string]*providerWorker)}, nil
+	return a, err
+}
+func (a *RealProviderWorkerAdapter) runtimeForCompany(company kernel.CompanyDetails) provider.Runtime {
+	if a.localCodex == nil || !company.RuntimeConfigured {
+		return a.runtime
+	}
+	switch company.Provider {
+	case "opencode":
+		return provider.NewOpenCodeRuntime(company.Model, company.Effort, a.localCodex.ToolCallLimit)
+	case "codex":
+		c := *a.localCodex
+		c.Model = company.Model
+		c.Effort = company.Effort
+		return provider.NewCodexRuntime(c)
+	default:
+		return a.runtime
+	}
+}
+func missionMembers(roster []organization.EmployeeDraft, collaborative bool, pinnedEmployee string) []organization.EmployeeDraft {
+	var members []organization.EmployeeDraft
+	for _, member := range roster {
+		if member.Standby || (pinnedEmployee != "" && pinnedEmployee != member.ID) {
+			continue
+		}
+		members = append(members, member)
+		if !collaborative {
+			break
+		}
+	}
+	return members
 }
 
+func (a *RealProviderWorkerAdapter) rosterReadiness(ctx context.Context, companyID string, collaborative bool, pinnedEmployee string) error {
+	company, err := a.kernel.CompanyDetails(ctx, companyID)
+	if err != nil {
+		return err
+	}
+	base := a.runtimeForCompany(company)
+	members := missionMembers(company.Roster, collaborative, pinnedEmployee)
+	if len(members) == 0 {
+		return validateWorkerRuntime(ctx, base)
+	}
+	for _, member := range members {
+		selected, err := provider.EmployeeRuntime(base, member.ModelProfile, a.localCodex)
+		if err == nil && company.UnlimitedTools {
+			selected = provider.WithUnlimitedTools(selected)
+		}
+		if err == nil {
+			err = validateWorkerRuntime(ctx, selected)
+		}
+		if err != nil {
+			return fmt.Errorf("employee %s: %w", member.ID, err)
+		}
+	}
+	return nil
+}
 func (a *RealProviderWorkerAdapter) Mode() string { return "real" }
 func (a *RealProviderWorkerAdapter) ToolSurface() provider.ToolSurface {
 	return a.runtime.ToolSurface()
 }
 func (a *RealProviderWorkerAdapter) Readiness(ctx context.Context) error {
-	if err := a.runtime.Readiness(ctx); err != nil {
+	return validateWorkerRuntime(ctx, a.runtime)
+}
+
+func validateWorkerRuntime(ctx context.Context, runtime provider.Runtime) error {
+	if err := runtime.Readiness(ctx); err != nil {
 		return fmt.Errorf("real provider runtime unavailable: %w", err)
 	}
-	surface := a.runtime.ToolSurface()
-	if surface.ToolCount != 7 || surface.ManifestDigest != provider.ProductToolSurfaceV4ManifestDigest || surface.AggregateSchemaBytes != provider.ProductToolSurfaceV4AggregateSchemaBytes || surface.AggregateSchemaDigest != provider.ProductToolSurfaceV4AggregateSchemaDigest {
-		return errors.New("real provider product tool surface is not the current @4 surface; live qualification is required")
-	}
-	profile := a.runtime.ExecutionProfile()
-	if profile.Model == "" || profile.Effort != "medium" || (profile.ToolCallLimit <= 0 && profile.Purpose != provider.ProductLocalProcessLaunchQualificationPurpose) || profile.Purpose == "" || profile.ExecutionEnvelope == "" || profile.ToolSurfaceQualification != provider.ProductToolSurfaceQualification || profile.ExactSurfaceExecutionFingerprint != provider.ProductExactSurfaceExecutionFingerprint || profile.ProductProviderL2Fingerprint != provider.ProductProviderL2Fingerprint {
+	profile := runtime.ExecutionProfile()
+	if profile.Model == "" || profile.Effort == "" || profile.ToolCallLimit < 0 || profile.Purpose == "" {
 		return errors.New("real provider execution profile is unavailable")
 	}
-	if profile.Purpose == provider.Live2AuthorizationPurpose && (profile.Model != "gpt-5.6-luna" || profile.Effort != "medium" || profile.ToolCallLimit != 16 || profile.ExecutionEnvelope != provider.ProductProviderRuntimeEnvelopeFingerprintV2) {
-		return errors.New("real provider LIVE_2 profile differs from the qualified B4 execution")
-	}
 	return nil
-}
-
-type localQualificationRuntime interface {
-	StartLocalQualification(context.Context, provider.SessionStartOptions) (provider.Session, error)
-}
-
-// QualifyLocalLaunch runs the same RealProviderWorkerAdapter-to-runtime
-// handshake used by serve, ending after exact thread/start and before turn.
-func (a *RealProviderWorkerAdapter) QualifyLocalLaunch(ctx context.Context, sessionID string) error {
-	if a.kernel != nil {
-		return errors.New("local launch qualification adapter must not own a business kernel")
-	}
-	if err := a.Readiness(ctx); err != nil {
-		return err
-	}
-	local, ok := a.runtime.(localQualificationRuntime)
-	if !ok {
-		return errors.New("provider runtime does not expose the zero-turn local qualification boundary")
-	}
-	profile := a.runtime.ExecutionProfile()
-	session, err := local.StartLocalQualification(ctx, provider.SessionStartOptions{SessionID: sessionID, Model: profile.Model, Effort: profile.Effort, Profile: profile.Profile, ToolSurface: a.runtime.ToolSurface()})
-	if err != nil {
-		return err
-	}
-	if session.Process() == nil {
-		return errors.New("local qualification session has no process handle")
-	}
-	if err = session.Initialize(ctx, profile.TransportPolicy); err != nil {
-		_, _ = session.Stop(ctx)
-		return err
-	}
-	thread, err := session.StartThread(ctx, provider.ThreadStartOptions{Model: profile.Model, Effort: profile.Effort, Tools: a.runtime.ToolSurface().Tools})
-	if err != nil {
-		_, _ = session.Stop(ctx)
-		return err
-	}
-	if thread == "" {
-		_, _ = session.Stop(ctx)
-		return errors.New("local qualification thread/start returned empty thread ID")
-	}
-	proof, err := session.Stop(ctx)
-	if err != nil || !proof.For(sessionID) {
-		return fmt.Errorf("local qualification clean stop failed: %v", err)
-	}
-	return nil
-}
-
-// QualifyLocalBusinessContext exercises the production business binding and
-// canonical process/session lifecycle without reserving business allowance or
-// starting a provider turn.
-func (a *RealProviderWorkerAdapter) QualifyLocalBusinessContext(ctx context.Context, companyID, missionID string) (BusinessContextPreflightResult, error) {
-	result := BusinessContextPreflightResult{CompanyID: companyID, MissionID: missionID}
-	if a.kernel == nil {
-		return result, errors.New("business preflight requires a kernel")
-	}
-	if err := a.Readiness(ctx); err != nil {
-		return result, fmt.Errorf("business preflight readiness failed: %w", err)
-	}
-	local, ok := a.runtime.(localQualificationRuntime)
-	if !ok {
-		return result, errors.New("provider runtime does not expose local qualification")
-	}
-	profile := a.runtime.ExecutionProfile()
-	if profile.Purpose != provider.ProductLocalProcessLaunchQualificationPurpose || profile.ToolCallLimit != 0 {
-		return result, errors.New("business preflight requires the zero-budget local qualification profile")
-	}
-	scope := a.kernel.LocalScope(companyID)
-	details, err := a.kernel.MissionDetails(ctx, scope, missionID)
-	if err != nil {
-		return result, fmt.Errorf("business preflight MissionDetails failed: %w", err)
-	}
-	task, err := a.kernel.TXPrepareProductTask(ctx, scope, missionID, details.Goal, "product-preflight-task-"+missionID)
-	if err != nil {
-		return result, fmt.Errorf("business preflight task preparation failed: %w", err)
-	}
-	if !task.IsProductProviderExecutable() || task.Mission != missionID || !task.HasValidProductValidationBinding() || task.State != "ready" {
-		return result, fmt.Errorf("business preflight Task is not the unique bound product Task: task=%+v", task)
-	}
-	binding, err := a.kernel.TXNewProductProviderWorkerWithToolBudget(ctx, scope, task.ID, profile.Profile, 0)
-	if err != nil {
-		return result, fmt.Errorf("business preflight WorkerSession creation failed: %w", err)
-	}
-	result.TaskID, result.SessionID, result.Epoch, result.Incarnation = binding.TaskID(), binding.SessionID(), binding.Epoch(), binding.Incarnation()
-	result.BusinessBindingPassed = binding.TaskID() == task.ID && binding.EmployeeID() == task.Owner && binding.TaskValidationBindingDigest() == task.ValidationBinding.ConfigurationDigest
-	if !result.BusinessBindingPassed {
-		_ = a.kernel.TXFinalizeWorkerBeforeProcess(context.Background(), binding, "business preflight binding mismatch", "business-preflight-binding-failed-"+binding.SessionID())
-		return result, errors.New("business preflight binding does not match Task")
-	}
-	session, err := local.StartLocalQualification(ctx, provider.SessionStartOptions{SessionID: binding.SessionID(), Model: profile.Model, Effort: profile.Effort, Profile: profile.Profile, MissionID: missionID, TaskID: task.ID, ToolSurface: a.runtime.ToolSurface()})
-	if err != nil {
-		_ = a.kernel.TXFinalizeWorkerBeforeProcess(context.Background(), binding, err.Error(), "business-preflight-process-start-failed-"+binding.SessionID())
-		return result, err
-	}
-	if session.Process() == nil {
-		_, _ = session.Stop(context.Background())
-		_ = a.kernel.TXFinalizeWorkerBeforeProcess(context.Background(), binding, "business preflight session has no process", "business-preflight-no-process-"+binding.SessionID())
-		return result, errors.New("business preflight session has no process")
-	}
-	result.ProcessStarted = true
-	result.ProcessPID = session.Process().PID()
-	if err = a.kernel.TXAttachWorker(ctx, binding, session.Process()); err != nil {
-		_, _ = session.Stop(context.Background())
-		return result, fmt.Errorf("business preflight process attach failed: %w", err)
-	}
-	if err = a.kernel.TXValidateWorker(ctx, binding); err != nil {
-		_, _ = session.Stop(context.Background())
-		return result, fmt.Errorf("business preflight WorkerSession validation failed: %w", err)
-	}
-	if err = a.kernel.TXActivateWorker(ctx, binding, profile.Profile); err != nil {
-		_, _ = session.Stop(context.Background())
-		return result, fmt.Errorf("business preflight WorkerSession activation failed: %w", err)
-	}
-	if err = session.Initialize(ctx, profile.TransportPolicy); err != nil {
-		result.Initialization = initializationEvidence(session, err)
-		_, _ = a.kernel.TXRecordProviderInitializationFailure(context.Background(), binding, result.Initialization, "business-preflight-initialize-failed-"+binding.SessionID())
-		_ = a.stopUnactivated(context.Background(), binding, session)
-		return result, err
-	}
-	result.InitializePassed = true
-	result.Initialization = initializationEvidence(session, nil)
-	thread, err := session.StartThread(ctx, provider.ThreadStartOptions{Model: profile.Model, Effort: profile.Effort, Tools: a.runtime.ToolSurface().Tools})
-	if err != nil || thread == "" {
-		if err == nil {
-			err = errors.New("business preflight thread/start returned empty thread ID")
-		}
-		_ = a.stopUnactivated(context.Background(), binding, session)
-		return result, err
-	}
-	result.ThreadStarted = true
-	result.RegisteredToolCount = a.runtime.ToolSurface().ToolCount
-	result.RegisteredToolDigest = a.runtime.ToolSurface().ManifestDigest
-	if err = a.kernel.TXBeginStop(ctx, binding); err != nil {
-		_, _ = session.Stop(context.Background())
-		return result, fmt.Errorf("business preflight stop transition failed: %w", err)
-	}
-	proof, stopErr := session.Stop(ctx)
-	if stopErr != nil {
-		return result, stopErr
-	}
-	if err = a.kernel.TXConfirmStopped(ctx, binding, proof); err != nil {
-		return result, err
-	}
-	result.CleanStop = proof.For(binding.SessionID())
-	return result, nil
 }
 
 func (a *RealProviderWorkerAdapter) Start(ctx context.Context, companyID, missionID string) error {
-	_, err := a.startBusinessWorker(ctx, companyID, missionID, true)
-	return err
+	a.dispatchMu.Lock()
+	defer a.dispatchMu.Unlock()
+	return a.dispatchRoster(ctx, companyID, missionID)
 }
 
-func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, companyID, missionID string, allowTurn bool) (*providerWorker, error) {
-	a.mu.Lock()
-	key := companyID + "/" + missionID
-	if _, exists := a.workers[key]; exists {
-		a.mu.Unlock()
-		return nil, nil
+// Re-read membership under the same lock used for mission start and stop.
+func (a *RealProviderWorkerAdapter) UpdateRoster(ctx context.Context, draft organization.CompanyDraft, key string) error {
+	a.dispatchMu.Lock()
+	defer a.dispatchMu.Unlock()
+	companyID := draft.ID
+	if _, err := a.kernel.TXUpdateCompanyWithOrganization(ctx, draft, key); err != nil {
+		return err
 	}
-	a.mu.Unlock()
-	if err := a.Readiness(ctx); err != nil {
-		return nil, err
+	id, err := a.kernel.ActiveMissionID(ctx, companyID)
+	if err != nil || id == "" {
+		return err
 	}
+	if err := a.dispatchRoster(ctx, companyID, id); err != nil {
+		return fmt.Errorf("roster saved; worker update: %w", err)
+	}
+	return nil
+}
+
+func (a *RealProviderWorkerAdapter) dispatchRoster(ctx context.Context, companyID, missionID string) error {
 	scope := a.kernel.LocalScope(companyID)
 	details, err := a.kernel.MissionDetails(ctx, scope, missionID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	task, err := a.kernel.TXPrepareProductTask(ctx, scope, missionID, details.Goal, "product-task-"+missionID)
+	company, err := a.kernel.CompanyDetails(ctx, companyID)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	var maintenanceCase *kernel.MaintenanceCase
+	linked, lookupErr := a.kernel.GetMaintenanceCaseForMission(ctx, companyID, missionID)
+	if lookupErr == nil {
+		maintenanceCase = &linked
+	} else if !errors.Is(lookupErr, core.OutOfScope) {
+		return lookupErr
+	}
+	selected := map[string]bool{}
+	pinnedEmployee := ""
+	if maintenanceCase != nil {
+		pinnedEmployee = maintenanceCase.EmployeeID
+	}
+	members := missionMembers(company.Roster, details.Collaborative, pinnedEmployee)
+	for _, member := range members {
+		selected[member.ID] = true
+	}
+	prefix := companyID + "/" + missionID + "/"
+	a.mu.Lock()
+	retired := map[string]*providerWorker{}
+	for key, worker := range a.workers {
+		if worker.flowTask.FlowPhase == "impact" || worker.flowTask.FlowPhase == "acceptance" || worker.flowTask.FlowPhase == "review" || worker.flowTask.FlowPhase == "plan" {
+			for _, member := range company.Roster {
+				if member.ID == worker.binding.EmployeeID() {
+					selected[member.ID] = true
+					break
+				}
+			}
+		}
+		if strings.HasPrefix(key, prefix) && !selected[worker.binding.EmployeeID()] {
+			retired[key] = worker
+			worker.cancel()
+		}
+	}
+	a.mu.Unlock()
+	for key, w := range retired {
+		if err := a.cleanup(ctx, key, w); err != nil {
+			return err
+		}
+	}
+	base := a.runtimeForCompany(company)
+	var maintenanceTools *kernel.MaintenanceEmployeeTools
+	if maintenanceCase != nil {
+		if len(members) == 0 {
+			return errors.New("the assigned maintenance employee must be participating in the company")
+		}
+		engine, err := maintenance.EnvironmentEngine()
+		if err != nil {
+			return err
+		}
+		maintenanceTools = &kernel.MaintenanceEmployeeTools{Case: *maintenanceCase, Engine: engine}
+	}
+	var tasks []kernel.Task
+	var runtimes []provider.Runtime
+	for _, member := range members {
+		selected, err := provider.EmployeeRuntime(base, member.ModelProfile, a.localCodex)
+		if err == nil && company.UnlimitedTools {
+			selected = provider.WithUnlimitedTools(selected)
+		}
+		if err == nil && maintenanceTools != nil {
+			selected, err = provider.MaintenanceTaskRuntime(selected, maintenanceTools.Engine.Verification.Timeout, "", maintenanceCase.Category == "evolution")
+		}
+		if err != nil {
+			return fmt.Errorf("employee %s: %w", member.ID, err)
+		}
+		runtimes = append(runtimes, selected)
+		key := "product-task-" + missionID
+		if member.ID != "emp-backend" {
+			key += "-" + member.ID
+		}
+		if len(key) > 80 {
+			key = fmt.Sprintf("assignment-%x", sha256.Sum256([]byte(missionID+"/"+member.ID)))
+		}
+		task, err := a.kernel.PrepareAssignedProductTask(ctx, scope, missionID, details.Goal, key, member.ID)
+		if err != nil {
+			return err
+		}
+		tasks = append(tasks, task)
+	}
+	var failures error
+	for i, task := range tasks {
+		_, err := a.startBusinessWorker(ctx, companyID, missionID, task, members[i], runtimes[i], maintenanceTools)
+		failures = errors.Join(failures, err)
+	}
+	return failures
+}
+
+func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, companyID, missionID string, task kernel.Task, member organization.EmployeeDraft, runtime provider.Runtime, maintenanceTools *kernel.MaintenanceEmployeeTools) (*providerWorker, error) {
+	scope := a.kernel.LocalScope(companyID)
+	key := companyID + "/" + missionID + "/" + task.Owner
+	a.mu.Lock()
+	live := a.workers[key] != nil
+	a.mu.Unlock()
+	if task.FlowPhase == "awaiting_plan" {
+		return nil, nil
+	}
+	if live {
+		return nil, nil
 	}
 	if !task.IsProductProviderExecutable() || task.Mission != missionID || !task.HasValidProductValidationBinding() {
 		return nil, errors.New("prepared product Task is not provider-executable for this Mission")
@@ -285,7 +269,10 @@ func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, com
 	if task.State != "ready" {
 		return nil, nil
 	}
-	profile := a.runtime.ExecutionProfile()
+	if err := runtime.Readiness(ctx); err != nil {
+		return nil, err
+	}
+	profile := runtime.ExecutionProfile()
 	binding, err := a.kernel.TXNewProductProviderWorkerWithToolBudget(ctx, scope, task.ID, profile.Profile, int64(profile.ToolCallLimit))
 	if err != nil {
 		return nil, err
@@ -295,7 +282,7 @@ func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, com
 		if reservation.ID == "" {
 			return nil
 		}
-		return a.runtime.CloseReservation(context.Background(), reservation, reason)
+		return runtime.CloseReservation(context.Background(), reservation, reason)
 	}
 	failStart := func(startErr error, session provider.Session) error {
 		if session == nil {
@@ -324,8 +311,8 @@ func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, com
 		_ = a.recordLifecycleFailure(binding, "authorization_became_invalid", "provider WorkerSession binding does not match its Task")
 		return nil, failStart(errors.New("provider WorkerSession binding does not match its Task assignment"), nil)
 	}
-	surface := a.runtime.ToolSurface()
-	authorization := provider.ExecutionAuthorization{CompanyID: companyID, MissionID: missionID, TaskID: binding.TaskID(), TaskKind: task.Kind, TaskOwnerID: task.Owner, EmployeeID: binding.EmployeeID(), EmployeeRole: "backend", SessionID: binding.SessionID(), Epoch: binding.Epoch(), Incarnation: binding.Incarnation(), Model: profile.Model, Profile: profile.Profile, Effort: profile.Effort, ProviderMode: a.runtime.Mode(), Purpose: profile.Purpose, ToolSurfaceDigest: surface.ManifestDigest, ToolSurfaceQualification: profile.ToolSurfaceQualification, ToolCount: surface.ToolCount, AggregateSchemaBytes: surface.AggregateSchemaBytes, AggregateSchemaDigest: surface.AggregateSchemaDigest, ExactSurfaceExecutionFingerprint: profile.ExactSurfaceExecutionFingerprint, ProductProviderL2Fingerprint: profile.ProductProviderL2Fingerprint, TaskValidationBindingDigest: binding.TaskValidationBindingDigest(), WorkspaceDigest: binding.WorkspaceDigest(), WorkspaceRevision: binding.WorkspaceRevision(), ExecutionEnvelope: profile.ExecutionEnvelope, TransportPolicyRevision: profile.TransportPolicy.Revision, ToolCallLimit: profile.ToolCallLimit}
+	surface := runtime.ToolSurface()
+	authorization := provider.ExecutionAuthorization{CompanyID: companyID, MissionID: missionID, TaskID: binding.TaskID(), TaskKind: task.Kind, TaskOwnerID: task.Owner, EmployeeID: binding.EmployeeID(), EmployeeRole: member.Role, SessionID: binding.SessionID(), Epoch: binding.Epoch(), Incarnation: binding.Incarnation(), Model: profile.Model, Profile: profile.Profile, Effort: profile.Effort, ProviderMode: runtime.Mode(), Purpose: profile.Purpose, ToolSurfaceDigest: surface.ManifestDigest, ToolSurfaceQualification: profile.ToolSurfaceQualification, ToolCount: surface.ToolCount, AggregateSchemaBytes: surface.AggregateSchemaBytes, AggregateSchemaDigest: surface.AggregateSchemaDigest, TaskValidationBindingDigest: binding.TaskValidationBindingDigest(), WorkspaceDigest: binding.WorkspaceDigest(), WorkspaceRevision: binding.WorkspaceRevision(), ExecutionEnvelope: profile.ExecutionEnvelope, TransportPolicyRevision: profile.TransportPolicy.Revision, ToolCallLimit: profile.ToolCallLimit}
 	if err = provider.ValidateExecutionAuthorization(authorization); err != nil {
 		_ = a.recordLifecycleFailure(binding, "authorization_became_invalid", "provider authorization validation failed")
 		return nil, failStart(err, nil)
@@ -334,7 +321,7 @@ func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, com
 		_ = a.recordLifecycleFailure(binding, lifecycleFailureCategory(err, "authorization_became_invalid"), "provider authorization binding became invalid before reservation")
 		return nil, failStart(fmt.Errorf("provider authorization binding became stale before reservation: %w", err), nil)
 	}
-	reservation, err = a.runtime.Reserve(ctx, authorization)
+	reservation, err = runtime.Reserve(ctx, authorization)
 	if err != nil {
 		_ = a.recordLifecycleFailure(binding, lifecycleFailureCategory(err, "reservation_invalid"), "provider reservation was not accepted")
 		return nil, failStart(err, nil)
@@ -342,7 +329,7 @@ func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, com
 	if err = a.recordLifecycle(binding, "reservation_bound", "", 0, false, false); err != nil {
 		return nil, failStart(fmt.Errorf("provider reservation lifecycle persistence failed: %w", err), nil)
 	}
-	session, err := a.runtime.Start(ctx, provider.SessionStartOptions{SessionID: binding.SessionID(), Model: profile.Model, Effort: profile.Effort, Profile: profile.Profile, MissionID: missionID, TaskID: task.ID, ToolSurface: a.runtime.ToolSurface()})
+	session, err := runtime.Start(ctx, provider.SessionStartOptions{SessionID: binding.SessionID(), Model: profile.Model, Effort: profile.Effort, Profile: profile.Profile, MissionID: missionID, TaskID: task.ID, ToolSurface: runtime.ToolSurface()})
 	if err != nil {
 		_ = a.recordLifecycleFailure(binding, lifecycleFailureCategory(err, "process_handle_lost"), "provider process was not attached")
 		return nil, failStart(err, nil)
@@ -373,7 +360,7 @@ func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, com
 		return nil, failStart(fmt.Errorf("provider activation lifecycle persistence failed: %w", err), session)
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	worker := &providerWorker{binding: binding, authorization: authorization, reservation: reservation, session: session, cancel: cancel, done: make(chan struct{}), ready: make(chan struct{})}
+	worker := &providerWorker{flowTask: task, runtime: runtime, binding: binding, authorization: authorization, reservation: reservation, session: session, cancel: cancel, done: make(chan struct{}), maintenanceTools: maintenanceTools}
 	a.mu.Lock()
 	if _, exists := a.workers[key]; exists {
 		a.mu.Unlock()
@@ -385,85 +372,20 @@ func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, com
 	}
 	a.workers[key] = worker
 	a.mu.Unlock()
-	go a.run(runCtx, key, worker, profile, allowTurn)
+	go a.run(runCtx, key, worker, profile, member)
 	return worker, nil
 }
 
-// QualifyLocalReservedBusinessContext exercises the reservation-bearing
-// business start path and stops after thread/start, before any turn/start.
-// It is a local qualification boundary and is not a production task command.
-func (a *RealProviderWorkerAdapter) QualifyLocalReservedBusinessContext(ctx context.Context, companyID, missionID string) (BusinessContextPreflightResult, error) {
-	result := BusinessContextPreflightResult{CompanyID: companyID, MissionID: missionID}
-	if a.kernel == nil {
-		return result, errors.New("reservation-bearing preflight requires a kernel")
-	}
-	profile := a.runtime.ExecutionProfile()
-	if profile.Purpose != provider.ProductReservationBridgeQualificationPurpose || profile.ToolCallLimit <= 0 {
-		return result, errors.New("reservation-bearing preflight requires its bounded qualification profile")
-	}
-	worker, err := a.startBusinessWorker(ctx, companyID, missionID, false)
-	if err != nil {
-		return result, err
-	}
-	if worker == nil {
-		return result, errors.New("reservation-bearing preflight did not create a WorkerSession")
-	}
-	select {
-	case <-worker.ready:
-	case <-ctx.Done():
-		worker.cancel()
-		_ = a.cleanup(context.Background(), companyID+"/"+missionID, worker)
-		return result, ctx.Err()
-	}
-	worker.mu.Lock()
-	readyErr := worker.readyErr
-	worker.mu.Unlock()
-	<-worker.done
-	worker.mu.Lock()
-	cleanupErr := worker.cleanupErr
-	worker.mu.Unlock()
-	if worker.session.Process() != nil {
-		result.ProcessStarted = true
-		result.ProcessPID = worker.session.Process().PID()
-		result.ProcessExited = worker.session.Process().HasExited()
-	}
-	result.TaskID = worker.binding.TaskID()
-	result.SessionID = worker.binding.SessionID()
-	result.Epoch = worker.binding.Epoch()
-	result.Incarnation = worker.binding.Incarnation()
-	result.BusinessBindingPassed = worker.binding.TaskValidationBindingDigest() == worker.authorization.TaskValidationBindingDigest && worker.authorization.Purpose == profile.Purpose
-	result.Initialization = initializationEvidence(worker.session, readyErr)
-	result.InitializePassed = readyErr == nil
-	result.ThreadStarted = readyErr == nil
-	result.RegisteredToolCount = a.runtime.ToolSurface().ToolCount
-	result.RegisteredToolDigest = a.runtime.ToolSurface().ManifestDigest
-	result.CleanStop = cleanupErr == nil
-	stats := a.runtime.Stats()
-	result.ProviderReservations = stats.Reservations
-	result.ActiveReservations = stats.ActiveReservations
-	result.ClosedReservations = stats.ClosedReservations
-	result.ProviderEgress = stats.ProviderEgress
-	if readyErr != nil {
-		return result, readyErr
-	}
-	if cleanupErr != nil {
-		return result, cleanupErr
-	}
-	return result, nil
-}
-
-func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker *providerWorker, profile provider.ExecutionProfile, allowTurn bool) {
+func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker *providerWorker, profile provider.ExecutionProfile, member organization.EmployeeDraft) {
 	state, outcome := "inconclusive", "runtime_failure"
-	var usage any
+	var usage map[string]any
 	if err := worker.session.Initialize(ctx, profile.TransportPolicy); err != nil {
-		worker.signalReady(err)
 		_, _ = a.kernel.TXRecordProviderInitializationFailure(context.Background(), worker.binding, initializationFailureEvidence(worker.session, err), "provider-initialization-failed-"+worker.binding.SessionID())
 		_ = a.cleanup(context.Background(), key, worker)
 		return
 	}
-	thread, threadErr := worker.session.StartThread(ctx, provider.ThreadStartOptions{Model: profile.Model, Effort: profile.Effort, Tools: a.runtime.ToolSurface().Tools})
+	thread, threadErr := worker.session.StartThread(ctx, provider.ThreadStartOptions{Model: profile.Model, Effort: profile.Effort, Tools: worker.runtime.ToolSurface().Tools})
 	if threadErr != nil {
-		worker.signalReady(threadErr)
 		_, _ = a.kernel.TXRecordProviderThreadStartFailure(context.Background(), worker.binding, map[string]any{
 			"phase":        "thread_start",
 			"reason_code":  "thread_start_failed",
@@ -472,19 +394,39 @@ func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker 
 		_ = a.cleanup(context.Background(), key, worker)
 		return
 	}
-	worker.signalReady(nil)
-	if !allowTurn {
-		_ = a.cleanup(context.Background(), key, worker)
-		return
+	prompt := "Read your assigned task and its workspace. Follow the mission goal using the registered Polis tools. Submit your own artifact when the requested work is complete. If blocked or asked to hand off, record progress and stop."
+	prompt += fmt.Sprintf(" Your employee ID is %s, display name %s, role %s. Use team_list for the current roster and reporting lines; address teammates by ID with peer_send. Read any peer_message attached to a tool result before choosing your next action. A receipt acknowledges retrieval; only report applying a change after you have done so.", member.ID, member.DisplayName, member.Role)
+	if worker.maintenanceTools != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, profile.TransportPolicy.TotalTurnDeadline)
+		defer cancel()
 	}
-	prompt := "Complete the assigned product task using only the registered Polis tools. Persist the requested artifact and checkpoint, then stop."
-	turn, turnErr := worker.session.Turn(ctx, thread, prompt, codexTurnOptions(profile), func(name, callID string, raw json.RawMessage) (json.RawMessage, bool) {
-		tools := kernel.EmployeeTools{Kernel: a.kernel, Binding: worker.binding, ProductSurface: true}
+	prompt = worker.assignmentPrompt(prompt) + "\nRead operator_instructions attached to tool results. Before submitting, acknowledge each with instruction_reply (id and substantive Chinese reply), and incorporate relevant guidance in the plan or work."
+	turnOptions := codexTurnOptions(profile)
+	turnOptions.CompactionState = func(ctx context.Context) (json.RawMessage, error) {
+		return a.kernel.CompactionState(ctx, worker.binding)
+	}
+	var maintenanceCommands map[string]bool
+	if worker.maintenanceTools != nil {
+		maintenanceCommands = make(map[string]bool)
+		for _, raw := range worker.runtime.ToolSurface().Tools {
+			tool := raw.(map[string]any)
+			maintenanceCommands[strings.TrimPrefix(tool["name"].(string), "polis_")] = true
+		}
+	}
+	turn, turnErr := worker.session.Turn(ctx, thread, prompt, turnOptions, func(name, callID string, raw json.RawMessage) (json.RawMessage, bool) {
+		if maintenanceCommands != nil && !maintenanceCommands[name] {
+			return json.RawMessage(`{"error":"DENIED"}`), false
+		}
+		tools := kernel.EmployeeTools{Kernel: a.kernel, Binding: worker.binding, ProductSurface: true, Maintenance: worker.maintenanceTools}
 		result := tools.Call(ctx, name, callID, raw)
 		encoded, _ := json.Marshal(result)
 		return encoded, false
 	})
 	usage = map[string]any{"authorization": worker.authorization, "token_usage": turn.Usage, "tool_calls": turn.ToolCalls, "provider_egress": turn.ProviderEgress, "started_at": turn.StartedAt, "finished_at": turn.FinishedAt}
+	if turn.NativeSessionID != "" {
+		usage["native_session_id"] = turn.NativeSessionID
+	}
 	if turnErr != nil {
 		state, outcome = "inconclusive", "transport_failure"
 		if ctx.Err() != nil {
@@ -536,15 +478,26 @@ func initializationEvidence(session provider.Session, err error) codex.Initializ
 }
 
 func (a *RealProviderWorkerAdapter) Stop(ctx context.Context, companyID, missionID string) error {
-	key := companyID + "/" + missionID
+	a.dispatchMu.Lock()
+	defer a.dispatchMu.Unlock()
+	return a.stopWorkers(ctx, companyID+"/"+missionID+"/")
+}
+
+func (a *RealProviderWorkerAdapter) stopWorkers(ctx context.Context, prefix string) error {
 	a.mu.Lock()
-	worker := a.workers[key]
-	a.mu.Unlock()
-	if worker == nil {
-		return nil
+	selected := map[string]*providerWorker{}
+	for key, w := range a.workers {
+		if strings.HasPrefix(key, prefix) {
+			selected[key] = w
+			w.cancel()
+		}
 	}
-	worker.cancel()
-	return a.cleanup(ctx, key, worker)
+	a.mu.Unlock()
+	var err error
+	for key, w := range selected {
+		err = errors.Join(err, a.cleanup(ctx, key, w))
+	}
+	return err
 }
 
 func (a *RealProviderWorkerAdapter) cleanup(ctx context.Context, key string, worker *providerWorker) error {
@@ -560,7 +513,7 @@ func (a *RealProviderWorkerAdapter) cleanup(ctx context.Context, key string, wor
 				err = a.kernel.TXConfirmStopped(ctx, worker.binding, proof)
 			}
 		}
-		if closeErr := a.runtime.CloseReservation(context.Background(), worker.reservation, "worker_cleanup"); err == nil {
+		if closeErr := worker.runtime.CloseReservation(context.Background(), worker.reservation, "worker_cleanup"); err == nil {
 			err = closeErr
 		}
 		worker.mu.Lock()
@@ -574,7 +527,9 @@ func (a *RealProviderWorkerAdapter) cleanup(ctx context.Context, key string, wor
 		return ctx.Err()
 	}
 	a.mu.Lock()
-	delete(a.workers, key)
+	if a.workers[key] == worker {
+		delete(a.workers, key)
+	}
 	a.mu.Unlock()
 	worker.mu.Lock()
 	defer worker.mu.Unlock()
@@ -593,24 +548,13 @@ func (a *RealProviderWorkerAdapter) stopUnactivated(ctx context.Context, binding
 }
 
 func (a *RealProviderWorkerAdapter) Close() {
-	a.mu.Lock()
-	keys := make([]string, 0, len(a.workers))
-	for key := range a.workers {
-		keys = append(keys, key)
-	}
-	a.mu.Unlock()
-	for _, key := range keys {
-		company, mission, ok := splitProviderWorkerKey(key)
-		if ok {
-			_ = a.Stop(context.Background(), company, mission)
-		}
-	}
+	a.dispatchMu.Lock()
+	defer a.dispatchMu.Unlock()
+	_ = a.stopWorkers(context.Background(), "")
 }
 
-func splitProviderWorkerKey(key string) (string, string, bool) { return splitWorkerKey(key) }
-
 func codexTurnOptions(profile provider.ExecutionProfile) codex.TurnOptions {
-	return codex.TurnOptions{Policy: &profile.TransportPolicy, ToolCallLimit: profile.ToolCallLimit}
+	return codex.TurnOptions{Policy: &profile.TransportPolicy, UnlimitedTools: profile.ToolCallLimit == 0, ToolCallLimit: profile.ToolCallLimit}
 }
 
 func (a *RealProviderWorkerAdapter) recordLifecycle(binding kernel.Binding, phase, reason string, pid int, processCreated, pidAttached bool) error {

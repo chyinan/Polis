@@ -3,7 +3,7 @@ package core
 
 import "testing"
 
-func TestProductProviderExecutableTaskRequiresCompatKindAndBackendAssignee(t *testing.T) {
+func TestProductProviderExecutableTaskRequiresCompatKindAndAssignedEmployee(t *testing.T) {
 	tests := []struct {
 		name  string
 		kind  TaskKind
@@ -12,7 +12,8 @@ func TestProductProviderExecutableTaskRequiresCompatKindAndBackendAssignee(t *te
 	}{
 		{name: "bootstrap planning task", kind: TaskKindBootstrapPlan, owner: EmployeePlanningID, want: false},
 		{name: "product employee task", kind: TaskKindCompat, owner: EmployeeBackendID, want: true},
-		{name: "compat assigned to planner", kind: TaskKindCompat, owner: EmployeePlanningID, want: false},
+		{name: "frontend teammate", kind: TaskKindCompat, owner: "emp-frontend", want: true},
+		{name: "compat assigned to planner", kind: TaskKindCompat, owner: EmployeePlanningID, want: true},
 		{name: "arithmetic task", kind: TaskKindCompute, owner: EmployeeBackendID, want: false},
 		{name: "peer backend task is outside product surface", kind: TaskKindPeerBackend, owner: EmployeeBackendID, want: false},
 		{name: "unknown task kind", kind: TaskKind("unknown"), owner: EmployeeBackendID, want: false},

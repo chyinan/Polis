@@ -4,8 +4,6 @@ package provider
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -14,20 +12,30 @@ import (
 	"polis/internal/core"
 )
 
-func TestCodexRuntimeReservationLifecycleClosesWithoutReleasingEligibility(t *testing.T) {
-	allowance := t.TempDir() + "/reservation.json"
+func TestCodexRuntimeReservesSuccessiveSessions(t *testing.T) {
 	runtime := NewCodexRuntime(CodexRuntimeConfig{
-		Model: "gpt-5.6-luna", Effort: "medium", ExpectedVersion: ProductProviderRuntimeVersionV2,
+		Model: "gpt-5.6-luna", Effort: "medium", ExpectedVersion: "0.154.0-alpha.6.2",
 		ExecutionEnvelope: "offline-reservation-bridge@1", ToolSurfaceQualification: ProductToolSurfaceQualification,
 		ToolSurface: ProductToolSurface(), TransportPolicy: codex.DefaultTransportPolicy(),
-		Purpose: ProductReservationBridgeQualificationPurpose, AllowancePath: allowance,
-		MediumLimit: 1, HighLimit: 0, ToolCallLimit: 16,
+		Purpose:       "reservation-test",
+		ToolCallLimit: 16,
 	})
-	authorization := validProviderExecutionAuthorization("gpt-5.6-luna", "real", ProductReservationBridgeQualificationPurpose, "offline-reservation-bridge@1")
+	authorization := validProviderExecutionAuthorization("gpt-5.6-luna", "real", "reservation-test", "offline-reservation-bridge@1")
+	start := func() {
+		t.Helper()
+		err := runtime.consumeBusinessStartReservation(SessionStartOptions{
+			SessionID: authorization.SessionID, MissionID: authorization.MissionID, TaskID: authorization.TaskID,
+			Model: authorization.Model, Profile: authorization.Profile, Effort: authorization.Effort, ToolSurface: runtime.ToolSurface(),
+		})
+		if err != nil {
+			t.Fatalf("start session %s: %v", authorization.SessionID, err)
+		}
+	}
 	reservation, err := runtime.Reserve(context.Background(), authorization)
 	if err != nil {
 		t.Fatal(err)
 	}
+	start()
 	if runtime.Stats().Reservations != 1 || runtime.Stats().ProviderEgress != 0 {
 		t.Fatalf("reservation was not recorded without provider egress: %+v", runtime.Stats())
 	}
@@ -49,9 +57,11 @@ func TestCodexRuntimeReservationLifecycleClosesWithoutReleasingEligibility(t *te
 	if got := namedRuntimeStat(runtime.Stats(), "ClosedReservations"); got != 1 {
 		t.Fatalf("closed reservations=%d, want 1", got)
 	}
-	if _, err = runtime.Reserve(context.Background(), authorization); !errors.Is(err, errBusinessReservationAlreadyUsed) {
-		t.Fatalf("reservation was reusable after close: %v", err)
+	authorization.SessionID = "next-session"
+	if _, err = runtime.Reserve(context.Background(), authorization); err != nil {
+		t.Fatalf("reserve next session: %v", err)
 	}
+	start()
 }
 
 func namedRuntimeStat(value RuntimeStats, name string) int {
@@ -140,13 +150,12 @@ func TestExecutionAuthorizationDeniesMissionInternalTask(t *testing.T) {
 	}
 }
 
-func TestCodexReservationDeniesInternalTaskBeforeCreatingAllowance(t *testing.T) {
-	allowance := t.TempDir() + "/allowance.json"
+func TestCodexReservationDeniesInternalTask(t *testing.T) {
 	runtime := NewCodexRuntime(CodexRuntimeConfig{
 		Model: "gpt-5.6-luna", Effort: "medium", ExpectedVersion: "0.154.0-alpha.6.2",
 		ExecutionEnvelope: "offline-envelope@1", ToolSurfaceQualification: ProductToolSurfaceQualification,
 		ToolSurface: ProductToolSurface(), TransportPolicy: codex.DefaultTransportPolicy(),
-		AllowancePath: allowance, MediumLimit: 1, HighLimit: 0, ToolCallLimit: 16,
+		ToolCallLimit: 16,
 	})
 	authorization := validProviderExecutionAuthorization("gpt-5.6-luna", "real", "product-artifact", "offline-envelope@1")
 	authorization.TaskID = "bootstrap-task"
@@ -156,9 +165,6 @@ func TestCodexReservationDeniesInternalTaskBeforeCreatingAllowance(t *testing.T)
 	authorization.EmployeeRole = "planning"
 	if _, err := runtime.Reserve(context.Background(), authorization); err == nil {
 		t.Fatal("Codex runtime reserved provider capacity for a Mission-internal Task")
-	}
-	if _, err := os.Stat(allowance); !os.IsNotExist(err) {
-		t.Fatalf("internal Task authorization created allowance file: stat error = %v", err)
 	}
 }
 
@@ -171,7 +177,7 @@ func validProviderExecutionAuthorization(model, providerMode, purpose, envelope 
 		Effort: "medium", ProviderMode: providerMode, Purpose: purpose,
 		ToolSurfaceDigest: surface.ManifestDigest, ToolSurfaceQualification: ProductToolSurfaceQualification,
 		ToolCount: surface.ToolCount, AggregateSchemaBytes: surface.AggregateSchemaBytes, AggregateSchemaDigest: surface.AggregateSchemaDigest,
-		ExactSurfaceExecutionFingerprint: ProductExactSurfaceExecutionFingerprint, ProductProviderL2Fingerprint: ProductProviderL2Fingerprint,
+
 		TaskValidationBindingDigest: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		WorkspaceDigest:             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", WorkspaceRevision: 1,
 		ExecutionEnvelope: envelope, TransportPolicyRevision: codex.TransportPolicyRevision, ToolCallLimit: 16,
@@ -187,7 +193,6 @@ func TestCodexRuntimeReadinessFailsClosedWhenProviderConfigurationIsMissing(t *t
 
 func TestFakeRuntimeReadinessRejectsInvalidModelProfile(t *testing.T) {
 	for name, config := range map[string]FakeRuntimeConfig{
-		"invalid effort":  {Model: "offline-model", Effort: "high", Profile: "offline-model/high", ToolCallLimit: 16},
 		"invalid profile": {Model: "offline-model", Effort: "medium", Profile: "wrong-profile", ToolCallLimit: 16},
 		"invalid budget":  {Model: "offline-model", Effort: "medium", Profile: "offline-model/medium", ToolCallLimit: -1},
 	} {

@@ -10,7 +10,7 @@ const DISPLAY_LABELS: Readonly<Record<string, string>> = {
   configured: '已配置',
   corrupt: '已损坏',
   declined: '已拒绝',
-  deferred: '已延期',
+  deferred: '未检查',
   disabled: '已停用',
   draft: '草案',
   estimated: '估算',
@@ -95,6 +95,13 @@ const TEXT_REPLACEMENTS: ReadonlyArray<Readonly<[string, string]>> = [
 export function labelDisplayValue(value: string | null | undefined): string {
   if (value === null || value === undefined || value === '') return '不可得';
   return DISPLAY_LABELS[value] ?? value;
+}
+
+/** The value, or null when the backend sent nothing or a placeholder such as "不可得". */
+export function knownText(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const text = value.trim();
+  return text === '' || text === '不可得' || text === 'unavailable' || text === 'unknown' ? null : text;
 }
 
 export function labelDataMode(value: string): string {

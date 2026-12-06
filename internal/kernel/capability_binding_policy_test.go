@@ -24,7 +24,7 @@ func TestValidateEmployeeCapabilityBindingRequiresApprovedSkills(t *testing.T) {
 	if err := validateEmployeeCapabilityBinding("emp-backend", "draft", nil, []CapabilityRef{{ID: "mcp-1", Status: "revoked"}}); !errors.Is(err, core.Denied) {
 		t.Fatalf("revoked mcp err = %v", err)
 	}
-	if err := validateEmployeeCapabilityBinding("someone", "draft", approved, nil); !errors.Is(err, core.Malformed) {
+	if err := validateEmployeeCapabilityBinding("bad/id", "draft", approved, nil); !errors.Is(err, core.Malformed) {
 		t.Fatalf("employee err = %v", err)
 	}
 }

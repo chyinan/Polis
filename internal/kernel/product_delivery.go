@@ -70,11 +70,22 @@ func (k *Kernel) txSubmitTaskDelivery(ctx context.Context, b Binding, w Task, ke
 		TaskID     string
 		Generation int64
 		Digest     string
-	}{w.ID, w.Generation, digest})[:48]
+		SubmitKey  string
+	}{w.ID, w.Generation, digest, key})[:48]
 	stage, err := k.TXWrite(ctx, b.scope, &b, stageKey, "artifact.stage", []string{w.ID, digest}, func(tx pgx.Tx) (Receipt, error) {
 		task, checkErr := checkWork(ctx, tx, b, w)
 		if checkErr != nil {
 			return Receipt{}, checkErr
+		}
+		if task.State == "candidate" {
+			var stagedID string
+			err := tx.QueryRow(ctx, `SELECT st.id FROM artifact_staging st JOIN task_validation_artifact_qualifications q ON q.company_id=st.company_id AND q.task_id=st.task_id AND q.workspace_digest=st.digest WHERE st.company_id=$1 AND st.task_id=$2 AND st.digest=$3 AND q.session_id=$4`, b.scope.company, task.ID, digest, b.session).Scan(&stagedID)
+			if err == nil {
+				return Receipt{ID: stagedID, Status: "staging"}, nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return Receipt{}, err
+			}
 		}
 		if task.Kind != core.TaskKindCompat || task.State != "working" {
 			return Receipt{}, productDeliveryDenied("task_state_disallows_delivery", "the current Task must be the working provider-executable compat Task.", "task_state", "working compat Task", task.State)
@@ -86,7 +97,11 @@ func (k *Kernel) txSubmitTaskDelivery(ctx context.Context, b Binding, w Task, ke
 		checkErr = tx.QueryRow(ctx, "SELECT id,digest FROM artifact_staging WHERE company_id=$1 AND task_id=$2", b.scope.company, task.ID).Scan(&existing, &existingDigest)
 		if checkErr == nil {
 			if existingDigest != digest {
-				return Receipt{}, productDeliveryDenied("workspace_changed_since_validation", "the staged delivery does not match the currently validated workspace.", "workspace_digest", "current validated workspace digest", "staged_digest_mismatch")
+				// A peer change can arrive between staging and publication. Restage
+				// only after validating the current workspace above.
+				if _, checkErr = tx.Exec(ctx, "UPDATE artifact_staging SET digest=$3 WHERE company_id=$1 AND id=$2", b.scope.company, existing, digest); checkErr != nil {
+					return Receipt{}, checkErr
+				}
 			}
 			return Receipt{ID: existing, Status: "staging"}, nil
 		}
@@ -147,6 +162,15 @@ WHERE q.company_id=$1 AND q.task_id=$2`, b.scope.company, task.ID).Scan(&existin
 		if task.State != "working" {
 			return Receipt{}, productDeliveryDenied("task_state_disallows_delivery", "the current Task state does not allow final delivery.", "task_state", "working", task.State)
 		}
+		change, changeErr := acknowledgePeerMessage(ctx, tx, b, true)
+		if changeErr == nil {
+			// Persist this attempt's outcome with the message acknowledgement.
+			// Replaying the submit must return the change, even after it was read.
+			return Receipt{ID: change.ID, Status: "review_required", eventKind: "mission.peer.received"}, nil
+		}
+		if !errors.Is(changeErr, pgx.ErrNoRows) {
+			return Receipt{}, changeErr
+		}
 		qualification, checkErr := k.currentProductValidation(ctx, tx, b, task, digest)
 		if checkErr != nil {
 			return Receipt{}, checkErr
@@ -198,10 +222,16 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, b.scope.company, task.ID, artifactID, c
 		if err = invokeProductDeliveryFault(fault, productDeliveryAfterTaskTransition); err != nil {
 			return Receipt{}, productDeliveryPhaseError{phase: "publication", err: err}
 		}
+		if err = k.handleManagerSubmission(ctx, tx, b.scope, task, content); err != nil {
+			return Receipt{}, err
+		}
 		return Receipt{ID: artifactID, Status: "candidate"}, nil
 	})
 	if err != nil {
 		return Receipt{}, ProductDeliveryResult{}, wrapDeliveryError("publication", err)
+	}
+	if receipt.Status == "review_required" {
+		return receipt, ProductDeliveryResult{}, errPeerChangePending
 	}
 	if err = invokeProductDeliveryFault(fault, productDeliveryAfterCommit); err != nil {
 		return receipt, ProductDeliveryResult{}, productDeliveryPhaseError{phase: "response", err: err}
@@ -238,6 +268,12 @@ func productDeliveryDenied(reason, summary, field, expected, actual string) erro
 }
 
 func productDeliveryCodeRejection(err error) (PeerToolRejection, core.Code) {
+	var phase productDeliveryPhaseError
+	if errors.As(err, &phase) && phase.phase == "response" {
+		rejection := productDeliveryFailureRejection("delivery_response_unavailable", "The delivery has already committed. Retry the same task_submit request to retrieve the original delivery result.", "response", "committed delivery result", "response_failure")
+		rejection.TransactionOutcome = "committed"
+		return rejection, core.Integrity
+	}
 	var policy peerToolError
 	if errors.As(err, &policy) {
 		return policy.Rejection, policy.Code
@@ -248,16 +284,15 @@ func productDeliveryCodeRejection(err error) (PeerToolRejection, core.Code) {
 	if errors.Is(err, core.Conflict) {
 		return productDeliveryRequestRejection("workspace_changed_since_validation", "the workspace or delivery identity changed; re-read and validate the current workspace.", "workspace_or_delivery_conflict"), core.Conflict
 	}
-	var phase productDeliveryPhaseError
+	if errors.Is(err, core.Denied) {
+		return productDeliveryFailureRejection("task_state_disallows_delivery", "the current Task/session state does not allow final delivery.", "task_state", "working compat Task with active authorized session", "policy_denied"), core.Denied
+	}
 	if errors.As(err, &phase) {
 		reason := "artifact_publication_failed"
 		if phase.phase == "staging" {
 			reason = "artifact_staging_failed"
 		}
 		return productDeliveryFailureRejection(reason, "the delivery control-plane step failed; retry the same explicit task_submit request to recover the staged delivery.", phase.phase, "recoverable delivery transaction boundary", phase.phase+"_failure"), core.Integrity
-	}
-	if errors.Is(err, core.Denied) {
-		return productDeliveryFailureRejection("task_state_disallows_delivery", "the current Task/session state does not allow final delivery.", "task_state", "working compat Task with active authorized session", "policy_denied"), core.Denied
 	}
 	return PeerToolRejection{}, ""
 }
@@ -311,20 +346,19 @@ WHERE s.company_id=$1 AND s.id=$2 AND s.state='active'`, b.scope.company, b.sess
 		if err = rows.Scan(&checkID, &passed, &raw); err != nil {
 			return out, err
 		}
-		if !passed {
-			hadFailed = true
-			continue
-		}
 		var result taskvalidation.Result
 		if json.Unmarshal(raw, &result) != nil {
 			return out, productDeliveryDenied("validation_receipt_invalid", "the validation receipt is not a valid product validation result.", "validation_receipt", "typed current product validation result", "malformed_report")
 		}
-		if result.Status != taskvalidation.StatusPass {
-			hadFailed = true
+		if result.TaskID != task.ID || result.MissionID != missionID || result.ConfigurationDigest != bindingDigest || result.WorkspaceDigest != digest || result.WorkspaceRevision < 1 || result.WorkspaceRevision > workspaceRevision || result.SessionID != b.session || result.Epoch != epoch {
+			return out, productDeliveryDenied("validation_receipt_invalid", "the validation receipt does not belong to the current Task, binding, session or workspace revision.", "validation_receipt", "current Task/session/binding/workspace PASS receipt", "binding_mismatch")
+		}
+		if result.WorkspaceRevision < workspaceRevision {
 			continue
 		}
-		if result.TaskID != task.ID || result.MissionID != missionID || result.ConfigurationDigest != bindingDigest || result.WorkspaceDigest != digest || result.WorkspaceRevision != workspaceRevision || result.SessionID != b.session || result.Epoch != epoch {
-			return out, productDeliveryDenied("validation_receipt_invalid", "the validation receipt does not belong to the current Task, binding, session or workspace revision.", "validation_receipt", "current Task/session/binding/workspace PASS receipt", "binding_mismatch")
+		if !passed || result.Status != taskvalidation.StatusPass {
+			hadFailed = true
+			continue
 		}
 		out.CheckID = checkID
 		out.BindingDigest = bindingDigest
@@ -344,7 +378,7 @@ WHERE s.company_id=$1 AND s.id=$2 AND s.state='active'`, b.scope.company, b.sess
 		return out, err
 	}
 	if anyChecks > 0 {
-		return out, productDeliveryDenied("validation_receipt_stale", "the validation receipt belongs to an older workspace revision or digest; validate the current workspace again.", "validation_receipt", "current workspace PASS receipt", "stale_workspace")
+		return out, productDeliveryDenied("validation_receipt_stale", "the validation receipt belongs to an older workspace revision or digest; run workspace_check again.", "validation_receipt", "current workspace PASS receipt", "stale_workspace")
 	}
 	return out, productDeliveryDenied("validation_required", "run workspace_check and obtain a PASS receipt before task_submit.", "validation_receipt", "current PASS receipt", "missing")
 }

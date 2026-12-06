@@ -2,7 +2,6 @@
 package kernel
 
 import (
-	"errors"
 	"testing"
 
 	"polis/internal/core"
@@ -26,9 +25,9 @@ func TestTaskIsProductProviderExecutableUsesPersistedKindAndAssignee(t *testing.
 			want: false,
 		},
 		{
-			name: "compat task assigned to another employee",
-			task: Task{Kind: core.TaskKindCompat, Owner: core.EmployeePlanningID},
-			want: false,
+			name: "compat task assigned to custom staff",
+			task: Task{Kind: core.TaskKindCompat, Owner: "staff-research"},
+			want: true,
 		},
 	}
 
@@ -99,32 +98,5 @@ func TestProductWorkspaceCASRequiresSha256DigestAndPositiveRevision(t *testing.T
 				t.Fatalf("invalid workspace CAS snapshot accepted: digest=%q revision=%d", test.digest, test.revision)
 			}
 		})
-	}
-}
-
-func TestSelectSingleProductProviderTaskIgnoresMissionControlTask(t *testing.T) {
-	bootstrap := Task{ID: "plan", Mission: "mission", Owner: core.EmployeePlanningID, Kind: core.TaskKindBootstrapPlan, State: "completed"}
-	compat := Task{ID: "work", Mission: "mission", Owner: core.EmployeeBackendID, Kind: core.TaskKindCompat, State: "ready"}
-
-	selected, err := SelectSingleProductProviderTask([]Task{bootstrap, compat})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if selected.ID != compat.ID {
-		t.Fatalf("selected Task = %q, want provider-executable Task %q", selected.ID, compat.ID)
-	}
-}
-
-func TestSelectSingleProductProviderTaskRejectsMultipleExecutableTasks(t *testing.T) {
-	first := Task{ID: "work-a", Mission: "mission", Owner: core.EmployeeBackendID, Kind: core.TaskKindCompat, State: "ready"}
-	second := Task{ID: "work-b", Mission: "mission", Owner: core.EmployeeBackendID, Kind: core.TaskKindCompat, State: "ready"}
-	if _, err := SelectSingleProductProviderTask([]Task{first, second}); !errors.Is(err, core.Conflict) {
-		t.Fatalf("multiple provider-executable Tasks error = %v, want %s", err, core.Conflict)
-	}
-}
-
-func TestSelectSingleProductProviderTaskRejectsEmptyFanout(t *testing.T) {
-	if _, err := SelectSingleProductProviderTask([]Task{{ID: "plan", Kind: core.TaskKindBootstrapPlan, Owner: core.EmployeePlanningID}}); !errors.Is(err, core.Denied) {
-		t.Fatalf("empty provider-executable Task set error = %v, want %s", err, core.Denied)
 	}
 }

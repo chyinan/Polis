@@ -4,41 +4,42 @@
   display: inline-flex;
   min-height: 22px;
   align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border: 1px solid var(--border);
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
   border-radius: var(--radius-pill);
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   line-height: 1;
   white-space: nowrap;
 }
 
 .compact {
-  min-height: 21px;
-  padding: 3px 7px;
+  min-height: 20px;
+  padding: 0 6px;
 }
 
 .info {
-  border-color: color-mix(in oklab, var(--accent-hover) 35%, var(--border));
-  color: var(--accent-hover);
+  background: var(--info-subtle);
+  color: var(--info);
 }
 
 .neutral {
-  color: var(--meta);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
 }
 
 .success {
-  border-color: color-mix(in oklab, var(--success) 35%, var(--border));
+  background: var(--success-subtle);
   color: var(--success);
 }
 
 .warning {
-  border-color: color-mix(in oklab, var(--warn) 38%, var(--border));
-  color: var(--warn);
+  background: var(--warning-subtle);
+  color: var(--warning);
 }
 
 .danger {
-  border-color: color-mix(in oklab, var(--danger) 38%, var(--border));
+  background: var(--danger-subtle);
   color: var(--danger);
 }

@@ -38,3 +38,24 @@ func TestValidateCompanyDraftRejectsDuplicateOrUnknownRosterMembers(t *testing.T
 		t.Fatal("ValidateCompanyDraft unexpectedly accepted duplicate roster member")
 	}
 }
+func TestEditableReportingLines(t *testing.T) {
+	member := EmployeeDraft{ID: "writer", DisplayName: "Writer", Role: "copy", ModelProfile: "company-default"}
+	lead := EmployeeDraft{ID: "producer", DisplayName: "Producer", Role: "production", ModelProfile: "company-default"}
+	member.ManagerID = lead.ID
+	draft := CompanyDraft{ID: "studio", Name: "Studio", WorkspaceRoot: ".", Roster: []EmployeeDraft{member, lead}}
+	if err := ValidateCompanyDraft(draft); err != nil {
+		t.Fatal(err)
+	}
+	draft.Roster[1].ManagerID = member.ID
+	if err := ValidateCompanyDraft(draft); err == nil {
+		t.Fatal("reporting cycle accepted")
+	}
+	draft.Roster = draft.Roster[:1]
+	if err := ValidateCompanyDraft(draft); err == nil {
+		t.Fatal("missing manager accepted")
+	}
+	draft.Roster = []EmployeeDraft{}
+	if err := ValidateCompanyDraft(draft); err != nil {
+		t.Fatalf("empty company: %v", err)
+	}
+}

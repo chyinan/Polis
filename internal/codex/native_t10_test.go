@@ -32,7 +32,7 @@ func TestR03AT10Codex1534NativeCompatibilityWithoutProvider(t *testing.T) {
 		root = persistentRoot
 	}
 	home := filepath.Join(root, "home")
-	args, _, err := runner.NativeArgs(binary, home, "")
+	args, err := runner.NativeArgs(binary, home, "")
 	if err != nil {
 		t.Fatal(err)
 	}

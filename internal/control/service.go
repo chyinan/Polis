@@ -17,6 +17,7 @@ import (
 )
 
 type Service struct {
+	publication  publicationState
 	runtime      *kernel.Kernel
 	worker       WorkerAdapter
 	modelCatalog provider.ModelCatalogProvider
@@ -93,7 +94,11 @@ func (s *Service) ImportSkillDocument(ctx context.Context, companyID string, req
 	if strings.TrimSpace(request.RequestID) == "" {
 		return kernel.SkillRevision{}, core.Malformed
 	}
-	return s.runtime.TXImportSkillDocument(ctx, companyID, kernel.SkillDocumentInput{PublisherScope: request.PublisherScope, PackageID: request.PackageID, Revision: request.Revision, SourceRef: request.SourceRef, Document: []byte(request.Document)})
+	references := make([]kernel.SkillReferenceFile, 0, len(request.References))
+	for _, file := range request.References {
+		references = append(references, kernel.SkillReferenceFile{Name: file.Name, Body: []byte(file.Body)})
+	}
+	return s.runtime.TXImportSkillDocument(ctx, companyID, kernel.SkillDocumentInput{PublisherScope: request.PublisherScope, PackageID: request.PackageID, Revision: request.Revision, SourceRef: request.SourceRef, Document: []byte(request.Document), ScriptsPresent: request.ScriptsPresent, References: references})
 }
 
 func (s *Service) ImportSkillLibrary(ctx context.Context, companyID string, request ImportSkillLibraryRequest) (LibraryImportResult, error) {
@@ -270,7 +275,9 @@ func (s *Service) GetRuntimeSettings(ctx context.Context, companyID string) (Run
 	if err != nil {
 		return RuntimeSettings{}, err
 	}
-	settings := RuntimeSettings{CompanyID: companyID, WorkerMode: s.worker.Mode(), Provider: company.Provider, Model: company.Model, Effort: company.Effort, Profile: company.Profile, WorkspaceRoot: company.WorkspaceRoot, PostgreSQLStatus: "ready", CASStatus: "unavailable", EventStreamStatus: "deferred"}
+	// The activity stream is served by this same process from PostgreSQL, so it
+	// is ready whenever this request is being answered (same as OperationsView).
+	settings := RuntimeSettings{CompanyID: companyID, WorkerMode: s.worker.Mode(), Provider: company.Provider, Model: company.Model, Effort: company.Effort, Profile: company.Profile, WorkspaceRoot: company.WorkspaceRoot, PostgreSQLStatus: "ready", CASStatus: "unavailable", EventStreamStatus: "ready"}
 	if root := strings.TrimSpace(os.Getenv("POLIS_BLOB_ROOT")); root != "" {
 		if info, statErr := os.Stat(filepath.Clean(root)); statErr == nil && info.IsDir() {
 			settings.CASStatus = "ready"
@@ -293,6 +300,9 @@ func (s *Service) GetRuntimeSettings(ctx context.Context, companyID string) (Run
 	activeProvider := firstNonEmpty(os.Getenv("POLIS_PROVIDER_TRANSPORT"), "unconfigured")
 	activeModel := firstNonEmpty(os.Getenv("POLIS_PROVIDER_MODEL"), "unconfigured")
 	activeEffort := firstNonEmpty(os.Getenv("POLIS_PROVIDER_EFFORT"), "unconfigured")
+	if !company.RuntimeConfigured && settings.Provider == "deterministic" && (activeProvider == "codex" || activeProvider == "opencode") {
+		settings.Provider, settings.Model, settings.Effort, settings.Profile = activeProvider, activeModel, activeEffort, activeModel+"/"+activeEffort
+	}
 	if settings.Provider == "" {
 		settings.Provider = activeProvider
 	}
@@ -311,6 +321,18 @@ func (s *Service) GetRuntimeSettings(ctx context.Context, companyID string) (Run
 		settings.AuthReadiness = readiness
 	} else {
 		settings.AuthReadiness = providerAuthReadiness(activeProvider)
+	}
+	if local, ok := s.worker.(*RealProviderWorkerAdapter); ok && local.localCodex != nil && (settings.Provider == "opencode" || settings.Provider == "codex") {
+		if settings.Provider == "opencode" {
+			settings.RuntimeVersion = "OpenCode"
+			settings.AuthReadiness = "deferred"
+		}
+		if err := local.runtimeForCompany(company).Readiness(ctx); err != nil {
+			settings.RuntimeReadiness = "unavailable"
+		} else {
+			settings.RuntimeReadiness = "ready"
+		}
+		return settings, nil
 	}
 	if settings.Provider != activeProvider || settings.Model != activeModel || settings.Effort != activeEffort {
 		settings.RuntimeReadiness = "restart_required"
@@ -331,8 +353,14 @@ func (s *Service) UpdateRuntimeSettings(ctx context.Context, companyID string, r
 	if err := validateRequestID(request.RequestID); err != nil {
 		return CommandReceipt{}, err
 	}
-	if request.Provider != "deterministic" && request.Provider != "fake" && request.Provider != "codex" && request.Provider != "openai" && request.Provider != "deepseek" {
+	if request.Provider != "deterministic" && request.Provider != "fake" && request.Provider != "codex" && request.Provider != "opencode" && request.Provider != "openai" && request.Provider != "deepseek" {
 		return CommandReceipt{}, core.Malformed
+	}
+	if request.Provider == "opencode" {
+		if !strings.Contains(request.Model, "/") {
+			return CommandReceipt{}, core.Malformed
+		}
+		request.Profile = request.Model + "/" + request.Effort
 	}
 	if request.Provider == "openai" || request.Provider == "deepseek" {
 		endpoint, err := normalizeOpenAIEndpoint(request.Profile)
@@ -371,7 +399,11 @@ func (s *Service) UpdateRuntimeSettings(ctx context.Context, companyID string, r
 	if err = syncProviderCredential(s.runtime, companyID, request); err != nil {
 		return CommandReceipt{}, err
 	}
-	return commandReceiptForTarget("runtime.settings.update", request.RequestID, "company", companyID, receipt.Status), nil
+	status := receipt.Status
+	if local, ok := s.worker.(*RealProviderWorkerAdapter); ok && local.localCodex != nil && (request.Provider == "opencode" || request.Provider == "codex") {
+		status = "active"
+	}
+	return commandReceiptForTarget("runtime.settings.update", request.RequestID, "company", companyID, status), nil
 }
 
 func providerCredentialReadiness(runtime *kernel.Kernel, companyID, providerName string) (string, bool) {
@@ -415,6 +447,13 @@ func syncProviderCredential(runtime *kernel.Kernel, companyID string, request Up
 	return nil
 }
 
+func (s *Service) ListOpenCodeModels(ctx context.Context, companyID string) (provider.CodexModelCatalog, error) {
+	if _, err := s.runtime.CompanyDetails(ctx, companyID); err != nil {
+		return provider.CodexModelCatalog{}, err
+	}
+	return provider.ListOpenCodeModels(ctx)
+}
+
 func (s *Service) ListCodexModels(ctx context.Context, companyID string) (provider.CodexModelCatalog, error) {
 	if !core.ValidID(companyID) {
 		return provider.CodexModelCatalog{}, core.Malformed
@@ -432,7 +471,13 @@ func (s *Service) CreateCompany(ctx context.Context, request CreateCompanyReques
 	if err := validateCreateCompanyRequest(request); err != nil {
 		return CommandReceipt{}, err
 	}
-	if _, err := s.runtime.TXCreateCompanyWithOrganization(ctx, request.CompanyDraft); err != nil {
+	var err error
+	if request.SelfEvolution {
+		_, err = s.runtime.ProvisionSelfEvolutionCompany(ctx, request.CompanyDraft, request.RequestID)
+	} else {
+		_, err = s.runtime.TXCreateCompanyWithOrganization(ctx, request.CompanyDraft)
+	}
+	if err != nil {
 		return CommandReceipt{}, err
 	}
 	return commandReceiptForTarget("company.create", request.RequestID, "company", request.ID, "active"), nil
@@ -443,7 +488,11 @@ func (s *Service) UpdateCompany(ctx context.Context, companyID string, request U
 	if err := validateUpdateCompanyRequest(companyID, request); err != nil {
 		return CommandReceipt{}, err
 	}
-	if _, err := s.runtime.TXUpdateCompanyWithOrganization(ctx, request.CompanyDraft, request.RequestID); err != nil {
+	if workers, ok := s.worker.(*RealProviderWorkerAdapter); ok {
+		if err := workers.UpdateRoster(ctx, request.CompanyDraft, request.RequestID); err != nil {
+			return CommandReceipt{}, err
+		}
+	} else if _, err := s.runtime.TXUpdateCompanyWithOrganization(ctx, request.CompanyDraft, request.RequestID); err != nil {
 		return CommandReceipt{}, err
 	}
 	return commandReceiptForTarget("company.update", request.RequestID, "company", companyID, "active"), nil
@@ -467,17 +516,60 @@ func (s *Service) StartMission(ctx context.Context, companyID string, request Mi
 	if err := validateMissionCommandRequest(request); err != nil {
 		return CommandReceipt{}, err
 	}
-	if s.worker == nil {
-		return CommandReceipt{}, errors.New("worker adapter is unavailable")
+	// The ordinary Missions page can also start a bound repair. Use its pinned
+	// assignment, verifier preflight and retry rules regardless of the entry point.
+	repair, err := s.runtime.GetMaintenanceCaseForMission(ctx, companyID, request.MissionID)
+	if err == nil {
+		repair, err = s.StartMaintenance(ctx, companyID, repair.ID, request.RequestID)
+		if err != nil {
+			return CommandReceipt{}, err
+		}
+		return commandReceipt("mission.start", request.RequestID, repair.MissionID, repair.MissionState), nil
 	}
-	if err := s.worker.Readiness(ctx); err != nil {
-		return CommandReceipt{}, core.ConflictError{Reason: "provider runtime is unavailable", CurrentState: "provider_unavailable"}
+	if !errors.Is(err, core.OutOfScope) {
+		return CommandReceipt{}, err
 	}
-	receipt, err := s.runtime.TXStartMissionCommand(ctx, s.runtime.LocalScope(companyID), request.MissionID, request.RequestID)
+	receipt, err := s.activateMission(ctx, companyID, request, "")
 	if err != nil {
 		return CommandReceipt{}, err
 	}
 	if err = s.worker.Start(ctx, companyID, request.MissionID); err != nil {
+		return CommandReceipt{}, err
+	}
+	return receipt, nil
+}
+
+func (s *Service) activateMission(ctx context.Context, companyID string, request MissionCommandRequest, pinnedEmployee string) (CommandReceipt, error) {
+	if s.worker == nil {
+		return CommandReceipt{}, errors.New("worker adapter is unavailable")
+	}
+	scope := s.runtime.LocalScope(companyID)
+	realWorkers := s.worker.Mode() == "real"
+	collaborative := realWorkers
+	if request.Collaborative != nil {
+		collaborative = *request.Collaborative
+		if collaborative && !realWorkers {
+			return CommandReceipt{}, core.Malformed
+		}
+	} else if realWorkers {
+		// A replay of an older start keeps the mode recorded for that mission.
+		mission, err := s.runtime.MissionDetails(ctx, scope, request.MissionID)
+		if err != nil {
+			return CommandReceipt{}, err
+		}
+		collaborative = mission.State == "draft" || mission.Collaborative
+	}
+	var readyErr error
+	if adapter, ok := s.worker.(*RealProviderWorkerAdapter); ok {
+		readyErr = adapter.rosterReadiness(ctx, companyID, collaborative, pinnedEmployee)
+	} else {
+		readyErr = s.worker.Readiness(ctx)
+	}
+	if readyErr != nil {
+		return CommandReceipt{}, core.ConflictError{Reason: "provider runtime is unavailable: " + readyErr.Error(), CurrentState: "provider_unavailable"}
+	}
+	receipt, err := s.runtime.StartMissionWithWorkers(ctx, scope, request.MissionID, request.RequestID, collaborative)
+	if err != nil {
 		return CommandReceipt{}, err
 	}
 	return commandReceipt("mission.start", request.RequestID, receipt.ID, receipt.Status), nil
@@ -598,7 +690,10 @@ func commandReceiptForTarget(commandType, requestID, targetType, targetID, resul
 func companySummary(company kernel.CompanyDetails) CompanySummary {
 	roster := make([]organization.EmployeeDraft, len(company.Roster))
 	copy(roster, company.Roster)
-	return CompanySummary{ID: company.ID, Name: company.Name, WorkspaceRoot: company.WorkspaceRoot, State: company.State, Roster: roster}
+	return CompanySummary{
+		ID: company.ID, Name: company.Name, WorkspaceRoot: company.WorkspaceRoot, State: company.State, Roster: roster,
+		UnlimitedTools: company.UnlimitedTools, SelfEvolution: company.SelfEvolution, Mandate: company.Mandate,
+	}
 }
 
 func openAIAuthReadiness(configured bool) string {

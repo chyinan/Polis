@@ -35,7 +35,7 @@ func TestRealProductStartHasOneProviderExecutableTaskAndOneBoundWorker(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, err := service.StartMission(ctx, companyID, MissionCommandRequest{MissionID: created.TargetID, RequestID: "r05b5-start"})
+	started, err := service.StartMission(ctx, companyID, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "r05b5-start"})
 	if err != nil {
 		t.Fatalf("product Start failed: %v", err)
 	}
@@ -135,14 +135,14 @@ WHERE v.company_id=$1 AND t.mission_id=$2 AND t.kind='compat' AND t.owner='emp-b
 	if authorization.CompanyID != companyID || authorization.MissionID != created.TargetID || authorization.TaskID != workerTaskID || authorization.TaskKind != core.TaskKindCompat || authorization.TaskOwnerID != employeeID || authorization.EmployeeID != employeeID || authorization.SessionID != workerSessionID || authorization.Epoch != epoch || authorization.Incarnation != incarnation {
 		t.Fatalf("provider authorization is not bound to the actual execution Task and WorkerSession: %+v", authorization)
 	}
-	if authorization.Purpose != provider.Live2AuthorizationPurpose || authorization.ToolSurfaceQualification != provider.ProductToolSurfaceQualification || authorization.ToolSurfaceDigest != provider.ProductToolSurface().ManifestDigest || authorization.ToolCount != 7 || authorization.AggregateSchemaBytes != provider.ProductToolSurfaceV4AggregateSchemaBytes || authorization.AggregateSchemaDigest != provider.ProductToolSurfaceV4AggregateSchemaDigest || authorization.ExactSurfaceExecutionFingerprint != provider.ProductExactSurfaceExecutionFingerprint || authorization.ProductProviderL2Fingerprint != provider.ProductProviderL2Fingerprint || authorization.TaskValidationBindingDigest != boundDigest || len(authorization.WorkspaceDigest) != 64 || authorization.WorkspaceRevision != 1 {
+	if authorization.Purpose != "worker-test" || authorization.ToolSurfaceQualification != provider.ProductToolSurfaceQualification || authorization.ToolSurfaceDigest != provider.ProductToolSurface().ManifestDigest || authorization.ToolCount != provider.ProductToolSurface().ToolCount || authorization.AggregateSchemaBytes != provider.ProductToolSurface().AggregateSchemaBytes || authorization.AggregateSchemaDigest != provider.ProductToolSurface().AggregateSchemaDigest || authorization.TaskValidationBindingDigest != boundDigest || len(authorization.WorkspaceDigest) != 64 || authorization.WorkspaceRevision != 1 {
 		t.Fatalf("provider authorization does not bind the LIVE_2 purpose, qualified surface, TaskValidationBinding, and initial workspace CAS: %+v", authorization)
 	}
 
-	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{MissionID: created.TargetID, RequestID: "r05b5-start"}); err != nil {
+	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "r05b5-start"}); err != nil {
 		t.Fatalf("same-request Start replay should return idempotently after terminal completion: %v", err)
 	}
-	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{MissionID: created.TargetID, RequestID: "r05b5-start-duplicate"}); !errors.Is(err, core.Conflict) {
+	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "r05b5-start-duplicate"}); !errors.Is(err, core.Conflict) {
 		t.Fatalf("different-request duplicate Start error=%v, want %s", err, core.Conflict)
 	}
 	if runtime.reserveCalls.Load() != 1 || runtime.startCalls.Load() != 1 || runtime.turnCalls.Load() != 1 {
@@ -185,7 +185,7 @@ func TestRealProductStartWithoutTaskValidationBindingStopsBeforeProviderAuthoriz
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{MissionID: created.TargetID, RequestID: "r05b5-no-binding-start"}); err == nil {
+	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "r05b5-no-binding-start"}); err == nil {
 		t.Fatal("Start accepted a product Task without TaskValidationBinding")
 	}
 	if runtime.reserveCalls.Load() != 0 || runtime.startCalls.Load() != 0 || runtime.turnCalls.Load() != 0 || runtime.Stats().ProviderEgress != 0 {
@@ -205,7 +205,48 @@ func TestRealProductStartWithoutTaskValidationBindingStopsBeforeProviderAuthoriz
 	}
 }
 
-func TestRealProductStartRejectsMissionWithMultipleExecutableTasksBeforeReserve(t *testing.T) {
+func TestCollaborativeMissionDispatchesBothAssignedEmployees(t *testing.T) {
+	ctx := context.Background()
+	k, company, service, _ := newR05B5ControlFixture(t, nil)
+	defer k.Close()
+	defer service.Close()
+	contract := r05b5AcceptanceContract()
+	mission, err := service.CreateMission(ctx, company, CreateMissionRequest{Title: "Two deliveries", Goal: "Complete each assigned artifact", RequestID: "create-pair", AcceptanceContract: &contract})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := MissionCommandRequest{MissionID: mission.TargetID, RequestID: "start-pair"}
+	if _, err = service.StartMission(ctx, company, start); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.StartMission(ctx, company, start); err != nil {
+		t.Fatalf("repeat start: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, r05b5TestDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var stopped, employees, artifacts int
+		err = pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE s.state='stopped' AND t.state='candidate'),
+count(DISTINCT s.employee_id), (SELECT count(*) FROM artifacts a JOIN tasks at ON a.company_id=at.company_id AND a.task_id=at.id WHERE at.company_id=$1 AND at.mission_id=$2)
+FROM worker_sessions s JOIN tasks t ON t.company_id=s.company_id AND t.id=s.task_id WHERE t.company_id=$1 AND t.mission_id=$2`, company, mission.TargetID).Scan(&stopped, &employees, &artifacts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stopped == 2 && employees == 2 && artifacts == 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stopped/candidate=%d employees=%d artifacts=%d", stopped, employees, artifacts)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func TestRealProductStartRejectsDuplicateAssignmentForSameEmployee(t *testing.T) {
 	ctx := context.Background()
 	k, companyID, service, runtime := newR05B5ControlFixture(t, nil)
 	defer k.Close()
@@ -227,7 +268,7 @@ func TestRealProductStartRejectsMissionWithMultipleExecutableTasksBeforeReserve(
 			t.Fatal(err)
 		}
 	}
-	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{MissionID: created.TargetID, RequestID: "r05b5-malformed-start"}); err == nil {
+	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "r05b5-malformed-start"}); err == nil {
 		t.Fatal("Start accepted a Mission with multiple provider-executable Tasks")
 	}
 	if runtime.reserveCalls.Load() != 0 || runtime.startCalls.Load() != 0 || runtime.turnCalls.Load() != 0 {
@@ -272,7 +313,7 @@ func TestRealProductStartRejectsWorkspaceDriftBeforeReserve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{MissionID: created.TargetID, RequestID: "live2-stale-workspace-start"}); err == nil {
+	if _, err = service.StartMission(ctx, companyID, MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "live2-stale-workspace-start"}); err == nil {
 		t.Fatal("Start accepted provider workspace drift introduced after WorkerSession creation")
 	}
 	if mutatingRuntime.mutationErr != nil || mutatingRuntime.surfaceCalls.Load() != 3 {
@@ -326,7 +367,7 @@ func TestRealProductStartFailureCannotReserveAgainOnIdempotentReplay(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	startRequest := MissionCommandRequest{MissionID: created.TargetID, RequestID: "r05b5-failure-start"}
+	startRequest := MissionCommandRequest{Collaborative: new(bool), MissionID: created.TargetID, RequestID: "r05b5-failure-start"}
 	if _, err = service.StartMission(ctx, companyID, startRequest); err == nil {
 		t.Fatal("fake process-start failure was reported as a successful Start")
 	}
@@ -360,7 +401,7 @@ func newR05B5ControlFixture(t *testing.T, startError error) (*kernel.Kernel, str
 		k.Close()
 		t.Fatalf("TXCreateCompany: %v", err)
 	}
-	runtime := &observedProviderRuntime{Runtime: provider.NewFakeRuntime(provider.FakeRuntimeConfig{TurnDelay: time.Millisecond, Model: "gpt-5.6-luna", Effort: "medium", Purpose: provider.Live2AuthorizationPurpose, ExecutionEnvelope: provider.ProductProviderRuntimeEnvelopeFingerprintV2}), startError: startError}
+	runtime := &observedProviderRuntime{Runtime: provider.NewFakeRuntime(provider.FakeRuntimeConfig{TurnDelay: time.Millisecond, Model: "gpt-5.6-luna", Effort: "medium", Purpose: "worker-test", ExecutionEnvelope: "test-runtime"}), startError: startError}
 	adapter, err := NewRealProviderWorkerAdapter(k, runtime)
 	if err != nil {
 		k.Close()

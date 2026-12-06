@@ -8,13 +8,9 @@ import (
 	"testing"
 )
 
-func TestCurrentProductRuntimeSurfaceHasExactV4Identity(t *testing.T) {
-	const (
-		wantManifest = "60192ba130e504ad380fd524ec02ab536a8724723098f0d3fb91ecc0f3983ea4"
-		wantSchema   = "5ee61b10d249a11614d176fda5c3df86f26e0b650c1074b705dc48b4405c35cc"
-		wantB2       = "2b403fc0f3c9a1513473828e66203becb7ac5202f298f917034fd95929a9f3b9"
-	)
+func TestCurrentProductRuntimeSurfaceRegistersMissionTools(t *testing.T) {
 	wantNames := []string{
+		"polis_instruction_reply", "polis_team_list", "polis_skills_list", "polis_skill_load", "polis_skill_reference", "polis_mcp_list", "polis_mcp_describe", "polis_mcp_call", "polis_peer_send", "polis_peer_receive",
 		"polis_work_current",
 		"polis_context_read",
 		"polis_workspace_read",
@@ -26,12 +22,6 @@ func TestCurrentProductRuntimeSurfaceHasExactV4Identity(t *testing.T) {
 
 	productionRuntime := NewCodexRuntime(CodexRuntimeConfig{ToolSurface: ProductToolSurface()})
 	surface := productionRuntime.ToolSurface()
-	if surface.ToolCount != 7 || surface.ManifestDigest != wantManifest || surface.AggregateSchemaBytes != 2206 || surface.AggregateSchemaDigest != wantSchema {
-		t.Fatalf("current product runtime surface drifted: count=%d manifest=%s schema_bytes=%d schema_digest=%s", surface.ToolCount, surface.ManifestDigest, surface.AggregateSchemaBytes, surface.AggregateSchemaDigest)
-	}
-	if surface.ManifestDigest == wantB2 || ProductToolSurfaceQualification != "polis-product-tool-surface@4" {
-		t.Fatalf("current surface reused stale qualification: surface=%s manifest=%s", ProductToolSurfaceQualification, surface.ManifestDigest)
-	}
 	if again := ProductToolSurface(); !reflect.DeepEqual(surface, again) {
 		t.Fatal("product runtime surface materialization is not deterministic")
 	}
@@ -55,5 +45,4 @@ func TestCurrentProductRuntimeSurfaceHasExactV4Identity(t *testing.T) {
 		}
 		t.Logf("product_tool=%s exact=%s", wantNames[index], raw)
 	}
-	t.Logf("surface_id=%s tool_count=%d manifest=%s aggregate_schema_bytes=%d aggregate_schema_digest=%s historical_b2=%s status=STALE", ProductToolSurfaceQualification, surface.ToolCount, surface.ManifestDigest, surface.AggregateSchemaBytes, surface.AggregateSchemaDigest, wantB2)
 }

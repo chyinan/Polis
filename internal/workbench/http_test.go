@@ -176,6 +176,38 @@ type fakeCommandService struct {
 	err     error
 }
 
+type employeeCatalogStub struct {
+	fakeCommandService
+	company string
+}
+
+func (s *employeeCatalogStub) ListEmployeeModels(_ context.Context, company string) (control.EmployeeModelCatalog, error) {
+	s.company = company
+	if company == "absent" {
+		return control.EmployeeModelCatalog{}, core.OutOfScope
+	}
+	return control.EmployeeModelCatalog{DefaultProvider: "codex", DefaultModel: "team-default", Providers: []control.EmployeeModelProvider{}}, nil
+}
+
+func TestEmployeeModelCatalogBeforeAndAfterCompanyCreation(t *testing.T) {
+	catalog := new(employeeCatalogStub)
+	api := NewHandler(fakeReadModel{}, catalog)
+	for _, item := range []struct {
+		path, company string
+		status        int
+	}{
+		{"/api/workbench/settings/employee-models", "", 200},
+		{"/api/workbench/companies/team/settings/employee-models", "team", 200},
+		{"/api/workbench/companies/absent/settings/employee-models", "absent", 404},
+	} {
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequest(http.MethodGet, item.path, nil))
+		if w.Code != item.status || catalog.company != item.company {
+			t.Fatalf("%s: %d,scope=%q", item.path, w.Code, catalog.company)
+		}
+	}
+}
+
 type fakeNotificationCommandService struct {
 	fakeCommandService
 	testReceipt     control.NotificationTestReceipt

@@ -72,7 +72,7 @@ func (k *Kernel) TXNewWorkerWithToolBudget(ctx context.Context, s Scope, task, p
 }
 
 // TXNewProductProviderWorkerWithToolBudget creates a WorkerSession only for
-// the single provider-executable product Task in the active Mission. It also
+// the assigned product task in the active mission. It also
 // fences a second provider attempt for a Task that already has a session.
 func (k *Kernel) TXNewProductProviderWorkerWithToolBudget(ctx context.Context, s Scope, task, profile string, toolCallLimit int64) (Binding, error) {
 	return k.txNewWorkerWithToolBudget(ctx, s, task, profile, toolCallLimit, true)
@@ -82,7 +82,7 @@ func (k *Kernel) TXNewProductProviderWorkerWithToolBudget(ctx context.Context, s
 // Task, immutable validator binding, workspace CAS and restoring session in a
 // single read snapshot immediately before provider reservation.
 func (k *Kernel) ValidateProductProviderAuthorizationBinding(ctx context.Context, b Binding, profile string, toolCallLimit int64) error {
-	if b.session == "" || profile == "" || toolCallLimit <= 0 {
+	if b.session == "" || profile == "" || toolCallLimit < 0 {
 		return core.Malformed
 	}
 	tx, err := k.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -125,29 +125,11 @@ WHERE s.company_id=$1 AND s.id=$2`, b.scope.company, b.session).Scan(
 		!task.HasValidProductValidationBinding() || task.ValidationBinding.ConfigurationDigest != b.taskValidationBindingDigest {
 		return core.Conflict
 	}
-	mission, err := missionState(ctx, tx, b.scope, task.Mission)
+	mission, _, err := readWorkerMission(ctx, tx, b.scope, task, true)
 	if err != nil {
 		return err
 	}
 	if mission != "active" {
-		return core.Conflict
-	}
-	providerTasks, err := productProviderTasksTx(ctx, tx, b.scope, task.Mission)
-	if err != nil {
-		return err
-	}
-	selected, err := SelectSingleProductProviderTask(providerTasks)
-	if err != nil || selected.ID != task.ID {
-		return core.Conflict
-	}
-	var providerSessions, currentSession int64
-	err = tx.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE s.id=$3)
-FROM worker_sessions s JOIN tasks t ON t.company_id=s.company_id AND t.id=s.task_id
-WHERE s.company_id=$1 AND t.mission_id=$2 AND t.kind='compat' AND t.owner='emp-backend'`, b.scope.company, task.Mission, b.session).Scan(&providerSessions, &currentSession)
-	if err != nil {
-		return err
-	}
-	if providerSessions != 1 || currentSession != 1 {
 		return core.Conflict
 	}
 	var workspaceDigest string
@@ -181,22 +163,11 @@ func (k *Kernel) txNewWorkerWithToolBudget(ctx context.Context, s Scope, task, p
 			if !t.IsProductProviderExecutable() || t.State != "ready" {
 				return Receipt{}, core.Denied
 			}
-			providerTasks, err := productProviderTasksTx(ctx, tx, s, t.Mission)
-			if err != nil {
+			var occupiedTask bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM worker_sessions WHERE company_id=$1 AND task_id=$2 AND state<>'stopped')", s.company, t.ID).Scan(&occupiedTask); err != nil {
 				return Receipt{}, err
 			}
-			selectedTask, err := SelectSingleProductProviderTask(providerTasks)
-			if err != nil {
-				return Receipt{}, err
-			}
-			if selectedTask.ID != t.ID {
-				return Receipt{}, core.Conflict
-			}
-			var previousAttempt bool
-			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM worker_sessions WHERE company_id=$1 AND task_id=$2)", s.company, t.ID).Scan(&previousAttempt); err != nil {
-				return Receipt{}, err
-			}
-			if previousAttempt {
+			if occupiedTask {
 				return Receipt{}, core.Denied
 			}
 			if !t.HasValidProductValidationBinding() {
@@ -212,7 +183,7 @@ func (k *Kernel) txNewWorkerWithToolBudget(ctx context.Context, s Scope, task, p
 		} else if (t.Kind != core.TaskKindBootstrapPlan && t.Kind != core.TaskKindCompat && t.Kind != core.TaskKindReview && t.Kind != core.TaskKindPeerBackend && t.Kind != core.TaskKindPeerFrontend && t.Kind != core.TaskKindPeerReview) || t.State == "completed" {
 			return Receipt{}, core.Denied
 		}
-		ms, e := missionState(ctx, tx, s, t.Mission)
+		ms, _, e := readWorkerMission(ctx, tx, s, t, productProvider)
 		if e != nil {
 			return Receipt{}, e
 		}
@@ -228,7 +199,8 @@ func (k *Kernel) txNewWorkerWithToolBudget(ctx context.Context, s Scope, task, p
 			return Receipt{}, core.Denied
 		}
 		b = Binding{scope: s, task: t.ID, employee: t.Owner, incarnation: k.incarnation, session: newID(), workspaceDigest: productWorkspaceDigest, workspaceRevision: productWorkspaceRevision, taskValidationBindingDigest: productValidationBindingDigest}
-		e = tx.QueryRow(ctx, "UPDATE employees SET epoch=epoch+1 WHERE company_id=$1 AND id=$2 RETURNING epoch", s.company, t.Owner).Scan(&b.epoch)
+		requireParticipation := productProvider && t.FlowPhase != "plan" && t.FlowPhase != "review"
+		e = tx.QueryRow(ctx, "UPDATE employees SET epoch=epoch+1 WHERE company_id=$1 AND id=$2 AND enabled AND (NOT $3 OR NOT standby) RETURNING epoch", s.company, t.Owner, requireParticipation).Scan(&b.epoch)
 		if e != nil {
 			return Receipt{}, e
 		}
@@ -269,10 +241,10 @@ func (k *Kernel) TXConsumeToolCall(ctx context.Context, b Binding, key, name str
 		if budget.Limit > 0 {
 			budget.Remaining = budget.Limit - budget.Used
 		}
-		if _, e := tx.Exec(ctx, "UPDATE worker_sessions SET tool_calls_used=$3 WHERE company_id=$1 AND id=$2", b.scope.company, b.session, budget.Used); e != nil {
+		if _, e := tx.Exec(ctx, "UPDATE worker_sessions SET tool_calls_used=$3,recent_tools=array_append(recent_tools[GREATEST(1,cardinality(recent_tools)-10):],$4) WHERE company_id=$1 AND id=$2", b.scope.company, b.session, budget.Used, name); e != nil {
 			return Receipt{}, e
 		}
-		return Receipt{ID: b.session, Status: "tool_call"}, nil
+		return Receipt{ID: b.session, Status: "tool_call", Tool: name, Employee: b.employee}, nil
 	})
 	if e == nil && budget.Limit == 0 && budget.Used == 0 {
 		budget, e = k.WorkerToolCallBudget(ctx, b)
@@ -286,7 +258,8 @@ func (k *Kernel) checkSession(ctx context.Context, tx pgx.Tx, b Binding, write b
 	}
 	var state, employee, incarnation, mission, taskID string
 	var epoch, current int64
-	e := tx.QueryRow(ctx, `SELECT s.state,s.employee_id,s.task_id,s.epoch,s.incarnation,e.epoch,m.state FROM worker_sessions s JOIN employees e ON e.company_id=s.company_id AND e.id=s.employee_id JOIN tasks t ON t.company_id=s.company_id AND t.id=s.task_id JOIN missions m ON m.company_id=t.company_id AND m.id=t.mission_id WHERE s.company_id=$1 AND s.id=$2`, b.scope.company, b.session).Scan(&state, &employee, &taskID, &epoch, &incarnation, &current, &mission)
+	var enabled bool
+	e := tx.QueryRow(ctx, `SELECT s.state,s.employee_id,s.task_id,s.epoch,s.incarnation,e.epoch,m.state,e.enabled FROM worker_sessions s JOIN employees e ON e.company_id=s.company_id AND e.id=s.employee_id JOIN tasks t ON t.company_id=s.company_id AND t.id=s.task_id JOIN missions m ON m.company_id=t.company_id AND m.id=t.mission_id WHERE s.company_id=$1 AND s.id=$2`, b.scope.company, b.session).Scan(&state, &employee, &taskID, &epoch, &incarnation, &current, &mission, &enabled)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return "", core.OutOfScope
 	}
@@ -296,7 +269,7 @@ func (k *Kernel) checkSession(ctx context.Context, tx pgx.Tx, b Binding, write b
 	if employee != b.employee || (b.task != "" && taskID != b.task) || epoch != b.epoch || current != b.epoch || incarnation != b.incarnation {
 		return state, core.StaleEpoch
 	}
-	if write && (state != "active" || mission != "active") {
+	if write && (!enabled || state != "active" || mission != "active") {
 		return state, core.Denied
 	}
 	if !write && state != "restoring" && state != "validating" && state != "activation_pending_environment" && state != "active" && state != "stopping" {
@@ -406,6 +379,11 @@ func (k *Kernel) TXConfirmStopped(ctx context.Context, b Binding, proof runner.S
 		if tag.RowsAffected() != 1 {
 			return Receipt{}, core.Denied
 		}
+		if b.taskValidationBindingDigest != "" {
+			if _, e = tx.Exec(ctx, "UPDATE tasks SET state='blocked' WHERE company_id=$1 AND id=$2 AND state='working'", b.scope.company, b.task); e != nil {
+				return Receipt{}, e
+			}
+		}
 		return Receipt{ID: b.session, Status: "stopped"}, nil
 	})
 	return e
@@ -430,6 +408,9 @@ func (k *Kernel) TXRecordProviderTerminal(ctx context.Context, b Binding, state,
 		}
 		id := newID()
 		if _, err = tx.Exec(ctx, "INSERT INTO worker_observations(company_id,id,session_id,reason,data) VALUES($1,$2,$3,$4,$5)", b.scope.company, id, b.session, "provider_terminal", data); err != nil {
+			return Receipt{}, err
+		}
+		if err = recordMaintenanceIncident(ctx, tx, b, maintenanceTurnFailure(state, outcome), id); err != nil {
 			return Receipt{}, err
 		}
 		return Receipt{ID: id, Status: state}, nil
@@ -459,6 +440,9 @@ func (k *Kernel) TXRecordProviderRuntimeFailure(ctx context.Context, b Binding, 
 		}
 		id := newID()
 		if _, err = tx.Exec(ctx, "INSERT INTO worker_observations(company_id,id,session_id,reason,data) VALUES($1,$2,$3,$4,$5)", b.scope.company, id, b.session, observationReason, data); err != nil {
+			return Receipt{}, err
+		}
+		if err = recordMaintenanceIncident(ctx, tx, b, maintenanceRuntimeFailure(observationReason, evidence), id); err != nil {
 			return Receipt{}, err
 		}
 		return Receipt{ID: id, Status: "initialization_failed"}, nil

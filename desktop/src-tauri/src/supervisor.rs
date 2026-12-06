@@ -4,11 +4,9 @@ use crate::core::{
     initial_snapshot, layout, DesktopLayout, ProviderSnapshot, RuntimeSnapshot, ServiceSnapshot,
 };
 use crate::process::ChildOwnership;
-use crate::provider_manifest::{parse_provider_manifest, validate_provider_auth};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -36,6 +34,7 @@ pub struct Supervisor {
     database_path: PathBuf,
     _lock_file: File,
     ownership: ChildOwnership,
+    pub(crate) version_tools: Option<crate::maintenance_versions::VersionTools>,
     postgres: Option<Child>,
     backend: Option<Child>,
     postgres_root: Option<PathBuf>,
@@ -95,6 +94,7 @@ impl SupervisorState {
                 database_path,
                 _lock_file: lock_file,
                 ownership,
+                version_tools: None,
                 postgres: None,
                 backend: None,
                 postgres_root: None,
@@ -145,7 +145,7 @@ impl Supervisor {
         self.snapshot.session_token = Some(token);
         self.snapshot.backend.state = "ready".to_string();
         self.set_stage("checking_ai_runtime");
-        self.snapshot.provider = inspect_provider();
+
         self.snapshot.event_stream = ServiceSnapshot {
             state: "ready".to_string(),
             pid: None,
@@ -396,12 +396,53 @@ impl Supervisor {
             .append(true)
             .open(&log_path)
             .map_err(|err| format!("failed to open backend log: {err}"))?;
-        let child = Command::new(backend)
+        let mut command = Command::new(backend);
+        self.version_tools = crate::maintenance_source::configure_backend(
+            &mut command,
+            backend,
+            &self.root,
+            self.app
+                .path()
+                .resource_dir()
+                .ok()
+                .map(normalize_windows_path),
+        );
+        self.snapshot.provider = match LocalCodex::discover(backend) {
+            Ok(codex) => {
+                command
+                    .env("POLIS_PROVIDER_BINARY", &codex.binary)
+                    .env("POLIS_PROVIDER_AUTH_FILE", &codex.auth_file)
+                    .env("POLIS_PROVIDER_EXPECTED_VERSION", &codex.version);
+                codex.snapshot()
+            }
+            Err(reason) => {
+                command.env_remove("POLIS_PROVIDER_BINARY");
+                ProviderSnapshot::setup_required(reason)
+            }
+        };
+        let child = command
             .arg("serve")
             .env("POLIS_DSN", dsn)
             .env("POLIS_BLOB_ROOT", &self.layout.cas)
             .env("POLIS_WORKBENCH_ADDR", format!("127.0.0.1:{port}"))
-            .env("POLIS_WORKER_MODE", "deterministic")
+            .env("POLIS_WORKER_MODE", "real")
+            .env("POLIS_PROVIDER_TRANSPORT", "codex")
+            .env(
+                "POLIS_PROVIDER_MODEL",
+                std::env::var("POLIS_PROVIDER_MODEL").unwrap_or_else(|_| "gpt-6-luna".into()),
+            )
+            .env(
+                "POLIS_PROVIDER_EFFORT",
+                std::env::var("POLIS_PROVIDER_EFFORT").unwrap_or_else(|_| "max".into()),
+            )
+            .env(
+                "POLIS_PROVIDER_ROOT",
+                self.root.join("runtime").join("workers"),
+            )
+            .env(
+                "POLIS_PROVIDER_EVIDENCE",
+                self.root.join("logs").join("workers"),
+            )
             .env("POLIS_DESKTOP_SESSION_TOKEN", &token)
             .stdout(Stdio::from(log.try_clone().map_err(|err| {
                 format!("failed to duplicate backend log: {err}")
@@ -513,7 +554,16 @@ impl Supervisor {
     }
 
     pub fn recheck_provider(&mut self) -> RuntimeSnapshot {
-        self.snapshot.provider = inspect_provider();
+        self.snapshot.provider = match self
+            .resolve_backend_executable()
+            .and_then(|backend| LocalCodex::discover(&backend))
+        {
+            Ok(_) if self.snapshot.provider.state != "ready" => ProviderSnapshot::setup_required(
+                "Codex is available. Restart local services to connect it.",
+            ),
+            Ok(codex) => codex.snapshot(),
+            Err(reason) => ProviderSnapshot::setup_required(reason),
+        };
         self.snapshot()
     }
 
@@ -662,128 +712,44 @@ impl Supervisor {
     }
 }
 
-fn inspect_provider() -> ProviderSnapshot {
-    let manifest = std::env::var("POLIS_PROVIDER_RUNTIME_MANIFEST")
-        .ok()
-        .map(PathBuf::from);
-    let binary = std::env::var("POLIS_PROVIDER_BINARY")
-        .ok()
-        .map(PathBuf::from);
-    let helper = std::env::var("POLIS_PROVIDER_HELPER_BINARY")
-        .ok()
-        .map(PathBuf::from);
-    let auth = std::env::var("POLIS_PROVIDER_AUTH_FILE")
-        .ok()
-        .map(PathBuf::from);
-    if manifest.is_none() && binary.is_none() && helper.is_none() && auth.is_none() {
-        return ProviderSnapshot::setup_required("controlled provider runtime is not configured; no provider binary was discovered from PATH");
-    }
-    if missing_path(&manifest) || missing_path(&binary) || missing_path(&helper) {
-        return ProviderSnapshot {
-            state: "degraded".to_string(),
-            runtime_version: None,
-            auth_state: "runtime_missing".to_string(),
-            qualification_state: "unknown".to_string(),
-            reason: Some("controlled provider manifest or binary is missing".to_string()),
-        };
-    }
-    if missing_path(&auth) {
-        return ProviderSnapshot {
-            state: "degraded".to_string(),
-            runtime_version: None,
-            auth_state: "authentication_required".to_string(),
-            qualification_state: "unknown".to_string(),
-            reason: Some("controlled provider authentication is not ready".to_string()),
-        };
-    }
-    let manifest_path = manifest.expect("manifest path checked above");
-    let binary_path = binary.expect("binary path checked above");
-    let helper_path = helper.expect("helper path checked above");
-    let auth_path = auth.expect("auth path checked above");
-    let manifest_raw = match fs::read_to_string(&manifest_path) {
-        Ok(raw) => raw,
-        Err(_) => {
-            return degraded_provider(
-                "runtime_manifest_unreadable",
-                "controlled provider manifest cannot be read",
-            )
-        }
-    };
-    let manifest = match parse_provider_manifest(&manifest_raw) {
-        Ok(manifest) => manifest,
-        Err(reason) => return degraded_provider("runtime_manifest_invalid", &reason),
-    };
-    let binary_hash = match file_sha256(&binary_path) {
-        Ok(hash) => hash,
-        Err(_) => {
-            return degraded_provider(
-                "runtime_binary_unreadable",
-                "controlled provider binary cannot be hashed",
-            )
-        }
-    };
-    let helper_hash = match file_sha256(&helper_path) {
-        Ok(hash) => hash,
-        Err(_) => {
-            return degraded_provider(
-                "runtime_helper_unreadable",
-                "controlled provider helper cannot be hashed",
-            )
-        }
-    };
-    if binary_hash != manifest.binary_sha256 || helper_hash != manifest.helper_sha256 {
-        return degraded_provider(
-            "runtime_artifact_mismatch",
-            "controlled provider artifact hash does not match its manifest",
-        );
-    }
-    let auth_raw = match fs::read_to_string(&auth_path) {
-        Ok(raw) => raw,
-        Err(_) => {
-            return degraded_provider(
-                "authentication_unreadable",
-                "controlled provider authentication cannot be read",
-            )
-        }
-    };
-    if let Err(reason) = validate_provider_auth(&auth_raw) {
-        return degraded_provider("authentication_invalid", &reason);
-    }
-    ProviderSnapshot {
-        state: "ready".to_string(),
-        runtime_version: Some(manifest.version),
-        auth_state: "ready".to_string(),
-        qualification_state: "verified".to_string(),
-        reason: None,
-    }
+#[derive(Deserialize)]
+struct LocalCodex {
+    binary: PathBuf,
+    auth_file: PathBuf,
+    version: String,
 }
 
-fn degraded_provider(auth_state: &str, reason: &str) -> ProviderSnapshot {
-    ProviderSnapshot {
-        state: "degraded".to_string(),
-        runtime_version: None,
-        auth_state: auth_state.to_string(),
-        qualification_state: "unknown".to_string(),
-        reason: Some(reason.to_string()),
-    }
-}
-
-fn file_sha256(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|err| err.to_string())?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let count = file.read(&mut buffer).map_err(|err| err.to_string())?;
-        if count == 0 {
-            break;
+impl LocalCodex {
+    fn discover(backend: &Path) -> Result<Self, String> {
+        let mut command = Command::new(backend);
+        command.arg("codex-runtime").stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
-        hasher.update(&buffer[..count]);
+        let output = command
+            .output()
+            .map_err(|err| format!("Cannot locate local Codex: {err}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Check your local Codex installation and sign-in: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        serde_json::from_slice(&output.stdout)
+            .map_err(|err| format!("Invalid local Codex runtime response: {err}"))
     }
-    Ok(format!("{:x}", hasher.finalize()))
-}
 
-fn missing_path(path: &Option<PathBuf>) -> bool {
-    path.as_ref().map(|value| !value.is_file()).unwrap_or(true)
+    fn snapshot(&self) -> ProviderSnapshot {
+        ProviderSnapshot {
+            state: "ready".into(),
+            runtime_version: Some(self.version.clone()),
+            auth_state: "configured".into(),
+            qualification_state: "available".into(),
+            reason: None,
+        }
+    }
 }
 
 fn find_binary(root: &Path, name: &str) -> Option<PathBuf> {
@@ -886,7 +852,10 @@ fn wait_for_http(endpoint: &str, path: &str, token: &str, timeout: Duration) -> 
         .ok_or_else(|| "invalid backend endpoint".to_string())?;
     let deadline = std::time::Instant::now() + timeout;
     loop {
-        if request_raw(endpoint, "GET", path, token, &[]).is_ok() {
+        if let Ok(body) = request_raw(endpoint, "GET", path, token, &[]) {
+            if let Ok(expected) = std::env::var("POLIS_DESKTOP_EXPECTED_BACKEND_COMMIT") {
+                crate::maintenance_versions::check_reported_revision(&body, &expected)?;
+            }
             return Ok(());
         }
         if std::time::Instant::now() >= deadline {

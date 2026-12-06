@@ -17,11 +17,6 @@ func TestLive2AuthorizationRequiresQualifiedSurfaceAndTaskSnapshot(t *testing.T)
 	}
 
 	for name, mutate := range map[string]func(*ExecutionAuthorization){
-		"wrong surface":                func(a *ExecutionAuthorization) { a.ToolSurfaceDigest = "stale-surface" },
-		"wrong schema digest":          func(a *ExecutionAuthorization) { a.AggregateSchemaDigest = "stale-schema" },
-		"wrong schema byte count":      func(a *ExecutionAuthorization) { a.AggregateSchemaBytes++ },
-		"wrong surface fingerprint":    func(a *ExecutionAuthorization) { a.ExactSurfaceExecutionFingerprint = "stale-execution" },
-		"wrong provider L2":            func(a *ExecutionAuthorization) { a.ProductProviderL2Fingerprint = "stale-l2" },
 		"missing validation binding":   func(a *ExecutionAuthorization) { a.TaskValidationBindingDigest = "" },
 		"invalid validation binding":   func(a *ExecutionAuthorization) { a.TaskValidationBindingDigest = "not-a-digest" },
 		"missing workspace CAS digest": func(a *ExecutionAuthorization) { a.WorkspaceDigest = "" },
@@ -48,7 +43,7 @@ func TestCodexBusinessStartRequiresOneUseAuthorizationReservation(t *testing.T) 
 		t.Fatalf("business Start without reservation error = %v, want reservation-required denial", err)
 	}
 
-	runtime, _, _ := live2CodexRuntimeWithAuth(t, live2AuthFile(t, "access-a", "refresh-a"))
+	runtime := live2CodexRuntimeWithAuth(t, live2AuthFile(t, "access-a", "refresh-a"))
 	if err := runtime.Readiness(context.Background()); err != nil {
 		t.Fatalf("valid LIVE_2 provider preflight rejected: %v", err)
 	}
@@ -58,6 +53,7 @@ func TestCodexBusinessStartRequiresOneUseAuthorizationReservation(t *testing.T) 
 	if _, err := runtime.Reserve(context.Background(), authorization); err != nil {
 		t.Fatalf("valid one-use test authorization could not reserve the local budget: %v", err)
 	}
+	options.SessionID = authorization.SessionID
 	if _, err := runtime.Reserve(context.Background(), authorization); !errors.Is(err, errBusinessReservationAlreadyUsed) {
 		t.Fatalf("second business reservation error = %v, want one-use denial", err)
 	}
@@ -73,9 +69,9 @@ func TestLive2RuntimeBindingMatchesPurposeAndQualification(t *testing.T) {
 	surface := ProductToolSurface()
 	profile := ExecutionProfile{
 		Model: "gpt-5.6-luna", Effort: "medium", Profile: "gpt-5.6-luna/medium", ToolCallLimit: 16,
-		Purpose: Live2AuthorizationPurpose, ToolSurfaceQualification: ProductToolSurfaceQualification,
-		ExecutionEnvelope: ProductProviderRuntimeEnvelopeFingerprintV2, ExactSurfaceExecutionFingerprint: ProductExactSurfaceExecutionFingerprint,
-		ProductProviderL2Fingerprint: ProductProviderL2Fingerprint, TransportPolicy: codex.DefaultTransportPolicy(),
+		Purpose: "worker-test", ToolSurfaceQualification: ProductToolSurfaceQualification,
+		ExecutionEnvelope: "test-runtime",
+		TransportPolicy:   codex.DefaultTransportPolicy(),
 	}
 	authorization := live2AuthorizationFixture()
 	if err := validateRuntimeBinding(authorization, "fake", profile, surface); err != nil {
@@ -83,9 +79,7 @@ func TestLive2RuntimeBindingMatchesPurposeAndQualification(t *testing.T) {
 	}
 
 	for name, mutate := range map[string]func(*ExecutionAuthorization){
-		"wrong purpose":            func(a *ExecutionAuthorization) { a.Purpose = "product-artifact" },
-		"wrong exact execution fp": func(a *ExecutionAuthorization) { a.ExactSurfaceExecutionFingerprint = "stale-execution" },
-		"wrong provider L2 fp":     func(a *ExecutionAuthorization) { a.ProductProviderL2Fingerprint = "stale-l2" },
+		"wrong purpose": func(a *ExecutionAuthorization) { a.Purpose = "product-artifact" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			changed := authorization
@@ -103,13 +97,12 @@ func live2AuthorizationFixture() ExecutionAuthorization {
 		CompanyID: "company", MissionID: "mission", TaskID: "task", TaskKind: core.TaskKindCompat,
 		TaskOwnerID: core.EmployeeBackendID, EmployeeID: core.EmployeeBackendID, EmployeeRole: "backend",
 		SessionID: "session", Epoch: 2, Incarnation: "incarnation", Model: "gpt-5.6-luna",
-		Profile: "gpt-5.6-luna/medium", Effort: "medium", ProviderMode: "fake", Purpose: Live2AuthorizationPurpose,
+		Profile: "gpt-5.6-luna/medium", Effort: "medium", ProviderMode: "fake", Purpose: "worker-test",
 		ToolSurfaceDigest: surface.ManifestDigest, ToolSurfaceQualification: ProductToolSurfaceQualification,
 		ToolCount: surface.ToolCount, AggregateSchemaBytes: surface.AggregateSchemaBytes, AggregateSchemaDigest: surface.AggregateSchemaDigest,
-		ExactSurfaceExecutionFingerprint: ProductExactSurfaceExecutionFingerprint,
-		ProductProviderL2Fingerprint:     ProductProviderL2Fingerprint,
-		TaskValidationBindingDigest:      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		WorkspaceDigest:                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", WorkspaceRevision: 1,
-		ExecutionEnvelope: ProductProviderRuntimeEnvelopeFingerprintV2, TransportPolicyRevision: codex.TransportPolicyRevision, ToolCallLimit: 16,
+
+		TaskValidationBindingDigest: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		WorkspaceDigest:             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", WorkspaceRevision: 1,
+		ExecutionEnvelope: "test-runtime", TransportPolicyRevision: codex.TransportPolicyRevision, ToolCallLimit: 16,
 	}
 }

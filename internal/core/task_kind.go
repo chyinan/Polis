@@ -15,11 +15,12 @@ const (
 
 	EmployeePlanningID = "emp-planning"
 	EmployeeBackendID  = "emp-backend"
+	EmployeeFrontendID = "emp-frontend"
 )
 
 // IsProductProviderExecutableTask classifies work for the current generic
 // product provider adapter. Other task kinds belong to control, deterministic,
 // or historical peer flows and are not authorized by the product adapter.
 func IsProductProviderExecutableTask(kind TaskKind, ownerEmployeeID string) bool {
-	return kind == TaskKindCompat && ownerEmployeeID == EmployeeBackendID
+	return kind == TaskKindCompat && ValidID(ownerEmployeeID)
 }

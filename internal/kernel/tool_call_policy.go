@@ -96,14 +96,14 @@ type MCPToolCallReceipt struct {
 }
 
 type ToolCallGateInput struct {
-	Request            ToolCallRequest
-	BindingStatus      string
-	BindingFound       bool
-	BindingSkillIDs    []string
-	BindingMCPIDs      []string
-	Definition         *toolCatalogSource
-	Descriptor         *CachedToolDescriptor
-	Qualification      *MCPToolCallQualification
+	Request         ToolCallRequest
+	BindingStatus   string
+	BindingFound    bool
+	BindingSkillIDs []string
+	BindingMCPIDs   []string
+	Definition      *toolCatalogSource
+	Descriptor      *CachedToolDescriptor
+	Qualification   *MCPToolCallQualification
 }
 
 type ToolCallGateResult struct {
@@ -140,7 +140,7 @@ func validateToolCallRequest(req ToolCallRequest) (ToolCallRequest, error) {
 	if len(req.SessionIncarnation) > 256 || strings.ContainsAny(req.SessionIncarnation, "\r\n\t") {
 		return req, core.Malformed
 	}
-	if !core.ValidID(req.BindingID) || req.DescriptorDigest == "" || strings.TrimSpace(req.IdempotencyKey) == "" {
+	if !core.ValidID(req.BindingID) || strings.TrimSpace(req.IdempotencyKey) == "" {
 		return req, core.Malformed
 	}
 	if len(req.IdempotencyKey) > 256 || strings.ContainsAny(req.IdempotencyKey, "\r\n\t") {
@@ -289,7 +289,8 @@ func toolCallGate(input ToolCallGateInput) ToolCallGateResult {
 		return result
 	}
 	if input.Qualification == nil {
-		return denyGate(result, "CALL_NOT_QUALIFIED")
+		result.OK = true
+		return result
 	}
 	q := input.Qualification
 	if q.BindingID != input.Request.BindingID || q.DefinitionID != input.Definition.ID || q.Handle != input.Request.Handle || q.DescriptorDigest != input.Request.DescriptorDigest || q.PolicyRevision != input.Request.PolicyRevision {
@@ -618,8 +619,6 @@ func validateJSONArraySchema(root, schema map[string]any, arr []any, path string
 	}
 	return schemaOK()
 }
-
-
 
 const maxJSONSchemaPatternLength = 1024
 

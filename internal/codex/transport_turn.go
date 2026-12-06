@@ -12,6 +12,30 @@ import (
 
 var errTurnStopRequested = errors.New("turn stop requested")
 
+// ToolReplyFailed reports whether a Polis tool result should be flagged as failed on the wire.
+func ToolReplyFailed(name string, raw json.RawMessage) (bool, error) {
+	var status struct {
+		Error string
+		Data  json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return false, err
+	}
+	if status.Error != "" {
+		return true, nil
+	}
+	if name == "mcp_call" && len(status.Data) > 0 {
+		var receipt struct{ Outcome string }
+		if json.Unmarshal(status.Data, &receipt) == nil {
+			switch receipt.Outcome {
+			case "denied", "failed", "timeout":
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 type replayedToolCall struct {
 	Tool      string
 	Arguments string
@@ -47,6 +71,10 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 	}
 	timeouts := policy.TurnTimeouts()
 	turnStart := time.Now()
+	if c.recovery != nil {
+		c.recovery.thread = thread
+		c.recovery.turnStarted = turnStart.UTC()
+	}
 	outerDeadline := options.OuterDeadline
 	if outerDeadline.IsZero() {
 		outerDeadline, _ = ctx.Deadline()
@@ -190,6 +218,11 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 			}
 			continue
 		}
+		if c.recovery != nil && !stopRequested {
+			if err := c.recovery.onItem(totalCtx, c, m, thread, start.Turn.ID); err != nil {
+				return result, err
+			}
+		}
 		if !reconnectSince.IsZero() {
 			result.Lifecycle = append(result.Lifecycle, TurnLifecycleEvent{At: time.Now(), State: TurnRecovered, Method: m.Method, Phase: string(reconnectPhase), Reason: "valid event for the same turn after reconnect"})
 			reconnectSince = time.Time{}
@@ -216,10 +249,7 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 		}
 		if m.Method == "item/tool/call" {
 			calls++
-			if options.ToolCallLimit > 0 && calls > options.ToolCallLimit {
-				return result, fmt.Errorf("business tool-call limit exhausted: used=%d limit=%d", calls-1, options.ToolCallLimit)
-			}
-			if calls > RuntimeToolCallSafetyCap {
+			if !options.UnlimitedTools && calls > RuntimeToolCallSafetyCap {
 				return result, fmt.Errorf("runtime tool-call safety cap exhausted: used=%d limit=%d", calls-1, RuntimeToolCallSafetyCap)
 			}
 			var p struct {
@@ -249,7 +279,17 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 				}
 				toolResult, boundary = cached.Result, cached.Boundary
 			} else {
-				toolResult, boundary = handler(strings.TrimPrefix(p.Tool, "polis_"), p.CallID, p.Args)
+				if options.ToolCallLimit > 0 && len(replays) >= options.ToolCallLimit {
+					return result, fmt.Errorf("business tool-call limit exhausted: used=%d limit=%d", len(replays), options.ToolCallLimit)
+				}
+				name := strings.TrimPrefix(p.Tool, "polis_")
+				if c.recovery != nil {
+					c.recovery.beforeTool(c, name)
+				}
+				toolResult, boundary = handler(name, p.CallID, p.Args)
+				if c.recovery != nil {
+					toolResult = c.recovery.afterTool(totalCtx, c, options, name, p.CallID, toolResult)
+				}
 				copyResult := append([]byte(nil), toolResult...)
 				replays[key] = replayedToolCall{Tool: p.Tool, Arguments: string(p.Args), Result: copyResult, Boundary: boundary}
 			}
@@ -260,19 +300,20 @@ func (c *Client) TurnWithOptions(ctx context.Context, thread, effort, prompt str
 				result.State, result.Boundary = "interrupted_after_checkpoint", true
 				return result, nil
 			}
-			var status struct {
-				Error string `json:"error"`
-			}
-			if e = json.Unmarshal(toolResult, &status); e != nil {
-				return result, e
-			}
-			body, e := json.Marshal(map[string]any{"contentItems": []any{map[string]any{"type": "inputText", "text": string(toolResult)}}, "success": status.Error == ""})
+			failed, e := ToolReplyFailed(strings.TrimPrefix(p.Tool, "polis_"), toolResult)
 			if e != nil {
 				return result, e
 			}
-			if e = c.send(Message{ID: m.ID, Result: body}); e != nil {
+			body, e := json.Marshal(map[string]any{"contentItems": []any{map[string]any{"type": "inputText", "text": string(toolResult)}}, "success": !failed})
+			if e != nil {
 				return result, e
 			}
+			if e = c.sendWithContext(totalCtx, Message{ID: m.ID, Result: body}); e != nil {
+				return result, e
+			}
+			// Local work (in particular a repository check) can run longer
+			// than the provider's streaming-idle window.
+			lastValid = time.Now()
 			continue
 		}
 		if m.Method == "turn/completed" {
@@ -309,6 +350,8 @@ func nextTurnDeadline(totalCtx context.Context, firstOutput bool, firstOutputDea
 	var deadline time.Time
 	if !firstOutput {
 		deadline = firstOutputDeadline
+	} else if !reconnect.IsZero() {
+		deadline = reconnect
 	} else {
 		deadline = lastValid.Add(idle)
 	}
@@ -336,7 +379,7 @@ func validTurnEvent(m Message, thread, turn string) bool {
 			} `json:"turn"`
 		}
 		return json.Unmarshal(m.Params, &params) == nil && params.ThreadID == thread && params.Turn.ID == turn
-	case "thread/tokenUsage/updated", "item/started", "item/completed", "item/tool/call", "item/agentMessage/delta", "item/agentMessage/completed":
+	case "thread/compacted", "hook/completed", "thread/tokenUsage/updated", "item/started", "item/completed", "item/tool/call", "item/agentMessage/delta", "item/agentMessage/completed":
 		var params struct {
 			ThreadID string `json:"threadId"`
 			TurnID   string `json:"turnId"`

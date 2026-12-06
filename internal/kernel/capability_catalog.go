@@ -226,7 +226,7 @@ func (k *Kernel) TXListVisibleSkills(ctx context.Context, companyID, employeeID,
 	}
 	var bindingStatus string
 	var boundRaw []byte
-	err = tx.QueryRow(ctx, `SELECT status,skill_revision_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved'`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
+	err = tx.QueryRow(ctx, `SELECT status,skill_revision_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved' AND EXISTS(SELECT 1 FROM employees WHERE company_id=$1 AND id=$2 AND enabled)`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		bindingStatus = ""
 		boundRaw = []byte("[]")
@@ -283,7 +283,7 @@ func (k *Kernel) TXListVisibleTools(ctx context.Context, companyID, employeeID, 
 	}
 	var bindingStatus string
 	var boundRaw []byte
-	err = tx.QueryRow(ctx, `SELECT status,mcp_definition_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved'`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
+	err = tx.QueryRow(ctx, `SELECT status,mcp_definition_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved' AND EXISTS(SELECT 1 FROM employees WHERE company_id=$1 AND id=$2 AND enabled)`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		bindingStatus = ""
 		boundRaw = []byte("[]")
@@ -340,7 +340,7 @@ func (k *Kernel) TXDescribeVisibleTool(ctx context.Context, companyID, employeeI
 	}
 	var bindingStatus string
 	var boundRaw []byte
-	err = tx.QueryRow(ctx, `SELECT status,mcp_definition_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved'`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
+	err = tx.QueryRow(ctx, `SELECT status,mcp_definition_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved' AND EXISTS(SELECT 1 FROM employees WHERE company_id=$1 AND id=$2 AND enabled)`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		bindingStatus = ""
 		boundRaw = []byte("[]")
@@ -397,7 +397,7 @@ func (k *Kernel) TXListVisibleResources(ctx context.Context, companyID, employee
 	}
 	var bindingStatus string
 	var boundRaw []byte
-	err = tx.QueryRow(ctx, `SELECT status,mcp_definition_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved'`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
+	err = tx.QueryRow(ctx, `SELECT status,mcp_definition_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved' AND EXISTS(SELECT 1 FROM employees WHERE company_id=$1 AND id=$2 AND enabled)`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		bindingStatus = ""
 		boundRaw = []byte("[]")
@@ -438,7 +438,7 @@ func (k *Kernel) TXListVisibleResources(ctx context.Context, companyID, employee
 }
 
 func (k *Kernel) TXImportSkillRevision(ctx context.Context, companyID string, input SkillRevisionInput) (SkillRevision, error) {
-	if !core.ValidID(companyID) || !core.ValidID(input.PackageID) || strings.TrimSpace(input.Revision) == "" || strings.TrimSpace(input.DisplayName) == "" || strings.TrimSpace(input.SourceRef) == "" || strings.TrimSpace(input.ContentDigest) == "" || (input.PublisherScope != "group" && input.PublisherScope != "company") {
+	if !core.ValidID(companyID) || !core.ValidID(input.PackageID) || strings.TrimSpace(input.Revision) == "" || strings.TrimSpace(input.DisplayName) == "" || strings.TrimSpace(input.SourceRef) == "" || (input.PublisherScope != "group" && input.PublisherScope != "company") {
 		return SkillRevision{}, core.Malformed
 	}
 	if len(input.Manifest) == 0 {
@@ -446,6 +446,9 @@ func (k *Kernel) TXImportSkillRevision(ctx context.Context, companyID string, in
 	}
 	if !json.Valid(input.Manifest) {
 		return SkillRevision{}, core.Malformed
+	}
+	if strings.TrimSpace(input.ContentDigest) == "" {
+		input.ContentDigest = contentDigest(input.Manifest)
 	}
 	id := strings.TrimSpace(input.ID)
 	if id == "" {
@@ -477,7 +480,7 @@ RETURNING id,publisher_scope,package_id,revision,display_name,source_ref,content
 }
 
 func (k *Kernel) TXRegisterMCPServerDefinition(ctx context.Context, companyID string, input MCPServerDefinitionInput) (MCPServerDefinition, error) {
-	if !core.ValidID(companyID) || !core.ValidID(input.ID) || strings.TrimSpace(input.Name) == "" || (input.Transport != "stdio" && input.Transport != "streamable_http") || strings.TrimSpace(input.DescriptorDigest) == "" {
+	if !core.ValidID(companyID) || !core.ValidID(input.ID) || strings.TrimSpace(input.Name) == "" || (input.Transport != "stdio" && input.Transport != "streamable_http") {
 		return MCPServerDefinition{}, core.Malformed
 	}
 	if input.Transport == "stdio" && strings.TrimSpace(valueOrEmpty(input.Command)) == "" {
@@ -693,7 +696,7 @@ func (k *Kernel) TXLoadSkill(ctx context.Context, companyID, taskID, employeeID,
 	}
 	var bindingStatus string
 	var boundRaw []byte
-	err = tx.QueryRow(ctx, `SELECT status,skill_revision_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved'`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
+	err = tx.QueryRow(ctx, `SELECT status,skill_revision_ids FROM employee_capability_bindings WHERE company_id=$1 AND employee_id=$2 AND status='approved' AND EXISTS(SELECT 1 FROM employees WHERE company_id=$1 AND id=$2 AND enabled)`, companyID, employeeID).Scan(&bindingStatus, &boundRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SkillLoad{}, core.Denied
 	}
@@ -843,7 +846,7 @@ func (k *Kernel) TXUpsertEmployeeCapabilityBinding(ctx context.Context, companyI
 		return EmployeeCapabilityBinding{}, err
 	}
 	var employeeID string
-	err = tx.QueryRow(ctx, `SELECT id FROM employees WHERE company_id=$1 AND id=$2`, companyID, input.EmployeeID).Scan(&employeeID)
+	err = tx.QueryRow(ctx, `SELECT id FROM employees WHERE company_id=$1 AND id=$2 AND enabled`, companyID, input.EmployeeID).Scan(&employeeID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EmployeeCapabilityBinding{}, core.OutOfScope
 	}

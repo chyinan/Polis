@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"polis/internal/core"
+	"unicode/utf8"
 )
 
 const productCheckpointEvidencePurpose = "workspace_check_pass"
@@ -70,6 +71,10 @@ func parseProductCheckpointRequest(raw []byte) (Checkpoint, PeerToolRejection, c
 			return Checkpoint{}, rejection, code
 		}
 	}
+	if bytes.Equal(bytes.TrimSpace(fields["failed_checks"]), []byte("null")) {
+		rejection, code := productCheckpointRejection("invalid_field_type", "failed_checks must be an array of strings when provided.", "failed_checks", "array of strings", "null")
+		return Checkpoint{}, rejection, code
+	}
 	if rejection, code := validateProductEvidenceRefShape(fields["evidence_refs"]); code != "" {
 		return Checkpoint{}, rejection, code
 	}
@@ -88,7 +93,7 @@ func parseProductCheckpointRequest(raw []byte) (Checkpoint, PeerToolRejection, c
 		rejection, code := productCheckpointRejection("invalid_field_value", "kind must be progress or qualified.", "kind", "progress or qualified", "unsupported_value")
 		return Checkpoint{}, rejection, code
 	}
-	if request.Summary == "" || len(request.Summary) > 512 {
+	if request.Summary == "" || utf8.RuneCountInString(request.Summary) > 512 {
 		rejection, code := productCheckpointRejection("invalid_field_value", "summary must be a non-empty sentence of at most 512 characters.", "summary", "non-empty string, max 512 characters", "empty_or_too_long")
 		return Checkpoint{}, rejection, code
 	}
@@ -120,11 +125,11 @@ func parseProductCheckpointRequest(raw []byte) (Checkpoint, PeerToolRejection, c
 		rejection, code := productCheckpointRejection("missing_required_field", "progress checkpoints require a non-empty next_action.", "next_action", "non-empty string for progress", "missing_or_empty")
 		return Checkpoint{}, rejection, code
 	}
-	if len(request.NextAction) > 512 {
+	if utf8.RuneCountInString(request.NextAction) > 512 {
 		rejection, code := productCheckpointRejection("invalid_field_value", "next_action accepts at most 512 characters.", "next_action", "string, max 512 characters", "too_long")
 		return Checkpoint{}, rejection, code
 	}
-	if len(request.EvidenceRefs) == 0 {
+	if request.Kind == CheckpointQualified && len(request.EvidenceRefs) == 0 {
 		rejection, code := productCheckpointRejection("missing_required_field", "include at least one current workspace_check receipt reference.", "evidence_refs", "array with 1 to 8 typed receipt references", "empty_array")
 		return Checkpoint{}, rejection, code
 	}
@@ -180,7 +185,7 @@ func validateProductCheckpointStrings(field string, values []string, allowEmpty 
 		return rejection, code
 	}
 	for index, value := range values {
-		if value == "" || len(value) > 512 {
+		if value == "" || utf8.RuneCountInString(value) > 512 {
 			rejection, code := productCheckpointRejection("invalid_field_value", "checkpoint array entries must be non-empty strings of at most 512 characters.", field+"["+itoa(index)+"]", "non-empty string, max 512 characters", "empty_or_too_long")
 			return rejection, code
 		}

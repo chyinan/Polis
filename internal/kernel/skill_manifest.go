@@ -13,6 +13,11 @@ import (
 
 const (
 	maxManifestDocument      = 8 * 1024
+	// Skills are prose instructions read by the model, so they get a larger budget
+	// than MCP/tool manifests. References are snapshotted next to the body.
+	maxSkillDocument         = 64 * 1024
+	maxSkillReferenceBytes   = 64 * 1024
+	maxSkillReferencesTotal  = 512 * 1024
 	skillManifestFormat      = "agent-skills-skill-md@1"
 	maxSkillDisplayNameBytes = 160
 	maxSkillDescriptionBytes = 2000
@@ -58,7 +63,7 @@ func parseSkillDocument(document []byte, scriptsPresent bool, references []Skill
 	if len(document) == 0 {
 		return ParsedSkillDocument{}, core.Malformed
 	}
-	if len(document) > maxManifestDocument {
+	if len(document) > maxSkillDocument {
 		return ParsedSkillDocument{}, core.TooLarge
 	}
 	if !utf8.Valid(document) || strings.ContainsRune(string(document), '\x00') {
@@ -130,6 +135,7 @@ func snapshotReferences(files []SkillReferenceFile) ([]string, []skillReferenceS
 	names := []string{}
 	snapshots := []skillReferenceSnapshot{}
 	seen := map[string]struct{}{}
+	total := 0
 	for _, file := range files {
 		if !safeSkillReference(file.Name) {
 			return nil, nil, core.Malformed
@@ -138,7 +144,8 @@ func snapshotReferences(files []SkillReferenceFile) ([]string, []skillReferenceS
 			return nil, nil, core.Malformed
 		}
 		seen[file.Name] = struct{}{}
-		if len(file.Body) > maxManifestDocument {
+		total += len(file.Body)
+		if len(file.Body) > maxSkillReferenceBytes || total > maxSkillReferencesTotal {
 			return nil, nil, core.TooLarge
 		}
 		if !utf8.Valid(file.Body) || strings.ContainsRune(string(file.Body), '\x00') {

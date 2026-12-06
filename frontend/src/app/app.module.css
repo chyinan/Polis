@@ -1,209 +1,287 @@
 /* pattern: Imperative Shell */
 
-.notAvailable { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-panel); margin: 0 auto; max-width: 640px; padding: 32px; }
-.notAvailableCode { color: var(--color-accent); font-family: var(--font-mono); font-size: 11px; }
-.notAvailable h1 { font-size: 24px; letter-spacing: -0.03em; margin: 12px 0 8px; }
-.notAvailable p { color: var(--color-text-muted); font-size: 14px; line-height: 1.7; margin: 0; }
+/*
+ * Desktop first-run / diagnostics surface. Same design language as the workbench:
+ * one centred dialog panel, plain headings, readiness list, standard controls.
+ * App.tsx imports this module, so the shared control classes are re-declared here.
+ */
 
-.desktopGate { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-panel); margin: 8vh auto 0; max-width: 720px; padding: 40px; }
-.desktopGate h1 { font-size: 30px; letter-spacing: -0.04em; margin: 10px 0 8px; }
-.desktopGateLead { color: var(--color-text-muted); line-height: 1.7; margin: 0 0 24px; }
-.desktopGateMeta { color: var(--color-text-muted); font-family: var(--font-mono); font-size: 11px; margin: 24px 0 0; overflow-wrap: anywhere; }
-.desktopStatusList { border-top: 1px solid var(--color-border); margin: 20px 0; }
-.desktopStatusRow { align-items: center; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; padding: 13px 0; }
-.desktopStatusRow strong { color: var(--color-text-muted); font-family: var(--font-mono); font-size: 12px; font-weight: 600; text-transform: uppercase; }
-.desktopStatusRow strong[data-state="ready"] { color: var(--color-success); }
-.desktopStatusRow strong[data-state="failed"] { color: var(--color-danger); }
-.desktopStatusRow strong[data-state="degraded"], .desktopStatusRow strong[data-state="setup_required"], .desktopStatusRow strong[data-state="authentication_required"] { color: var(--color-warning); }
-.desktopWizardCard { display: grid; gap: 18px; }
-
-/* Desktop first-run surface: editorial onboarding, not browser-default form controls. */
+.notAvailable,
 .desktopGate {
-  position: relative;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at 92% 4%, color-mix(in oklab, var(--accent) 16%, transparent), transparent 27%),
-    linear-gradient(145deg, color-mix(in oklab, var(--surface-warm) 92%, var(--surface)), var(--surface));
-  border: 1px solid color-mix(in oklab, var(--fg) 12%, var(--border));
-  border-radius: 28px;
-  box-shadow: 0 24px 80px rgba(13, 13, 13, 0.08), 0 2px 8px rgba(13, 13, 13, 0.04);
-  margin: 7vh auto 0;
-  max-width: 960px;
-  padding: 54px 58px 58px;
+  margin: 8vh auto 0;
+  padding: var(--space-8) 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
 }
 
-.desktopGate::before {
-  position: absolute;
-  top: 0;
-  right: 58px;
-  width: 116px;
-  height: 4px;
-  background: var(--accent);
-  content: '';
+.notAvailable {
+  max-width: 640px;
 }
 
+.desktopGate {
+  max-width: 880px;
+}
+
+.notAvailable h1,
 .desktopGate h1 {
-  max-width: 660px;
-  color: var(--fg);
-  font-family: var(--font-display);
-  font-size: clamp(34px, 4.2vw, 58px);
-  font-weight: 650;
-  letter-spacing: -0.065em;
-  line-height: 0.98;
-  margin: 14px 0 14px;
+  margin: var(--space-2) 0 var(--space-2);
+  color: var(--text);
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.notAvailable p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  line-height: var(--leading-body);
+}
+
+.notAvailableCode {
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
 }
 
 .desktopGateLead {
-  max-width: 620px;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 1.7;
-  margin: 0 0 32px;
+  max-width: 640px;
+  margin: 0 0 var(--space-6);
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  line-height: var(--leading-body);
 }
+
+.desktopGateMeta {
+  margin: var(--space-6) 0 0;
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+/* Readiness list */
+
+.desktopStatusList {
+  margin: var(--space-5) 0;
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+}
+
+.desktopStatusRow {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--divider);
+}
+
+.desktopStatusRow:last-child {
+  border-bottom: 0;
+}
+
+.desktopStatusRow span {
+  color: var(--text-2);
+  font-size: var(--text-md);
+}
+
+.desktopStatusRow strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.desktopStatusRow strong::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+.desktopStatusRow strong[data-state="ready"] {
+  color: var(--success);
+}
+
+.desktopStatusRow strong[data-state="failed"] {
+  color: var(--danger);
+}
+
+.desktopStatusRow strong[data-state="degraded"],
+.desktopStatusRow strong[data-state="setup_required"],
+.desktopStatusRow strong[data-state="authentication_required"] {
+  color: var(--warning);
+}
+
+/* First-run form: readiness on the left, fields on the right. */
 
 .desktopWizardCard {
-  align-items: start;
   display: grid;
-  grid-template-columns: minmax(230px, 0.72fr) minmax(0, 1.28fr);
-  column-gap: 56px;
-  row-gap: 18px;
-  margin-top: 34px;
-  padding-top: 30px;
-  position: relative;
-}
-
-.desktopWizardCard::before {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  height: 1px;
-  background: color-mix(in oklab, var(--fg) 12%, var(--border));
-  content: '';
+  grid-template-columns: minmax(240px, 0.8fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: var(--space-4) var(--space-8);
+  margin-top: var(--space-6);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--divider);
 }
 
 .desktopWizardCard .desktopStatusList {
-  align-self: stretch;
-  border: 1px solid color-mix(in oklab, var(--fg) 10%, var(--border));
-  border-radius: 18px;
-  background: color-mix(in oklab, var(--surface) 82%, transparent);
+  grid-row: span 6;
   margin: 0;
-  padding: 8px 18px;
 }
 
 .desktopWizardCard .desktopStatusList::before {
-  color: var(--meta);
-  content: 'SYSTEM READINESS';
   display: block;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  padding: 10px 0 6px;
+  padding: var(--space-3) 0 var(--space-1);
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  content: "系统就绪状态";
 }
 
-.desktopWizardCard .desktopStatusRow {
-  min-height: 54px;
-  padding: 13px 0;
-}
+/* Controls (local copies of the workbench recipes) */
 
-.desktopWizardCard .desktopStatusRow span {
-  color: var(--fg-2);
-  font-size: 13px;
-}
-
-.desktopWizardCard .desktopStatusRow strong {
-  align-items: center;
-  display: inline-flex;
-  font-size: 10px;
-  gap: 6px;
-  letter-spacing: 0.09em;
-}
-
-.desktopWizardCard .desktopStatusRow strong::before {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  box-shadow: 0 0 0 4px color-mix(in oklab, currentColor 12%, transparent);
-  content: '';
-}
-
-.desktopWizardCard .formLabel {
+.formLabel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  color: var(--fg-2);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
 }
 
-.desktopWizardCard .formField {
+.formField {
   width: 100%;
-  box-sizing: border-box;
-  border: 1px solid color-mix(in oklab, var(--fg) 16%, var(--border));
-  border-radius: 11px;
-  background: color-mix(in oklab, var(--surface) 92%, transparent);
-  color: var(--fg);
-  font: inherit;
-  font-size: 15px;
-  font-weight: 400;
+  min-height: var(--control-height);
+  padding: 7px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
   line-height: 1.45;
-  min-height: 48px;
+  transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.formField::placeholder {
+  color: var(--text-subtle);
+}
+
+.formField:hover {
+  border-color: var(--border-control-hover);
+}
+
+.formField:focus-visible {
+  border-color: var(--accent);
   outline: 0;
-  padding: 12px 14px;
-  transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard);
+  box-shadow: var(--focus-ring);
 }
 
-.desktopWizardCard .formField::placeholder { color: var(--meta); }
-.desktopWizardCard .formField:hover { border-color: color-mix(in oklab, var(--fg) 30%, var(--border)); }
-.desktopWizardCard .formField:focus { border-color: var(--accent-hover); background: var(--surface); box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 24%, transparent); }
-
-.desktopWizardCard .formHint {
-  color: var(--meta);
-  font-size: 12px;
-  line-height: 1.6;
-  margin: 2px 0 0;
-}
-
-.desktopWizardCard .formError {
-  border-left: 3px solid var(--danger);
-  color: var(--danger);
-  font-size: 12px;
-  line-height: 1.5;
+.formHint {
   margin: 0;
-  padding: 8px 10px;
+  color: var(--text-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
 }
 
-.desktopWizardCard .wizardActions { display: flex; gap: 12px; margin-top: 4px; }
+.formError {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+  border-radius: var(--radius-control);
+  background: var(--danger-subtle);
+  color: var(--danger);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
 
-.desktopWizardCard .commandButton {
+.wizardActions {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  background: var(--fg);
-  border: 1px solid var(--fg);
-  border-radius: var(--radius-pill);
-  color: var(--bg);
-  cursor: pointer;
-  display: inline-flex;
-  font-size: 13px;
-  font-weight: 600;
-  justify-content: center;
-  min-height: 46px;
-  padding: 0 20px;
-  transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
+  gap: var(--space-3);
+  margin-top: var(--space-2);
 }
 
-.desktopWizardCard .commandButton:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-on); }
-.desktopWizardCard .commandButton:active { transform: translateY(1px); }
-.desktopWizardCard .commandButton:disabled { cursor: wait; opacity: 0.55; }
+.commandButton,
+.textButton {
+  display: inline-flex;
+  min-height: var(--control-height);
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-control);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+}
+
+.commandButton {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.commandButton:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.textButton {
+  border: 1px solid var(--border-control);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.textButton:hover {
+  border-color: var(--border-control-hover);
+  background: var(--surface-subtle);
+}
+
+.commandButton:disabled,
+.textButton:disabled {
+  border-color: var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-disabled);
+  cursor: wait;
+}
 
 @media (max-width: 760px) {
-  .desktopGate { border-radius: 20px; margin: 3vh 16px 0; padding: 36px 24px 28px; }
-  .desktopWizardCard { grid-template-columns: 1fr; gap: 20px; }
-  .desktopWizardCard .desktopStatusList,
-  .desktopWizardCard .formLabel,
-  .desktopWizardCard .formHint,
-  .desktopWizardCard .formError,
-  .desktopWizardCard .wizardActions { grid-column: 1; }
-  .desktopWizardCard .wizardActions .commandButton { width: 100%; }
+  .notAvailable,
+  .desktopGate {
+    margin: 3vh var(--space-4) 0;
+    padding: var(--space-6);
+  }
+
+  .desktopWizardCard {
+    grid-template-columns: 1fr;
+  }
+
+  .desktopWizardCard .desktopStatusList {
+    grid-row: auto;
+  }
+
+  .wizardActions .commandButton {
+    width: 100%;
+  }
 }

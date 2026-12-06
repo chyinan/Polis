@@ -37,7 +37,7 @@ type FakeRuntime struct {
 
 const (
 	OfflineExecutionEnvelope        = "polis-product-offline-runtime@1"
-	ProductToolSurfaceQualification = "polis-product-tool-surface@4"
+	ProductToolSurfaceQualification = "polis-product-tool-surface@5"
 )
 
 func NewFakeRuntime(config FakeRuntimeConfig) *FakeRuntime {
@@ -59,7 +59,7 @@ func NewFakeRuntime(config FakeRuntimeConfig) *FakeRuntime {
 	if config.ToolCallLimit == 0 {
 		config.ToolCallLimit = 16
 	}
-	profile := ExecutionProfile{Model: config.Model, Effort: config.Effort, Profile: config.Profile, ToolCallLimit: config.ToolCallLimit, Purpose: config.Purpose, ExactSurfaceExecutionFingerprint: ProductExactSurfaceExecutionFingerprint, ProductProviderL2Fingerprint: ProductProviderL2Fingerprint, ExecutionEnvelope: config.ExecutionEnvelope, ToolSurfaceQualification: ProductToolSurfaceQualification, TransportPolicy: codex.DefaultTransportPolicy()}
+	profile := ExecutionProfile{Model: config.Model, Effort: config.Effort, Profile: config.Profile, ToolCallLimit: config.ToolCallLimit, Purpose: config.Purpose, ExecutionEnvelope: config.ExecutionEnvelope, ToolSurfaceQualification: ProductToolSurfaceQualification, TransportPolicy: codex.DefaultTransportPolicy()}
 	return &FakeRuntime{config: config, surface: ProductToolSurface(), profile: profile}
 }
 
@@ -70,7 +70,7 @@ func (r *FakeRuntime) Readiness(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if r.profile.Model == "" || r.profile.Effort != "medium" || r.profile.Profile != r.profile.Model+"/"+r.profile.Effort || r.profile.ToolCallLimit <= 0 || r.profile.Purpose == "" || r.profile.ExactSurfaceExecutionFingerprint != ProductExactSurfaceExecutionFingerprint || r.profile.ProductProviderL2Fingerprint != ProductProviderL2Fingerprint {
+	if r.profile.Model == "" || r.profile.Effort == "" || r.profile.Profile != r.profile.Model+"/"+r.profile.Effort || r.profile.ToolCallLimit <= 0 || r.profile.Purpose == "" {
 		return errors.New("offline provider runtime configuration is invalid")
 	}
 	return nil
