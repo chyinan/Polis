@@ -76,7 +76,8 @@ func qualifyStdioMCP(ctx context.Context, command string, args []string, extraEn
 		}
 		_ = cmd.Wait()
 	}()
-	go func() { _, _ = io.Copy(io.Discard, io.LimitReader(stderr, 4096)) }()
+	// 一直读取 stderr 直到 EOF，避免子进程因管道写满而停止响应 stdout。
+	go func() { _, _ = io.Copy(io.Discard, stderr) }()
 	reader := bufio.NewReader(stdout)
 	initResult, err := roundTrip(ctx, stdin, reader, 1, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",

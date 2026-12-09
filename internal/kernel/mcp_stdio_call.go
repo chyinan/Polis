@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"polis/internal/core"
@@ -85,7 +86,8 @@ func callStdioMCPTool(ctx context.Context, command string, args []string, toolNa
 		}
 		_ = cmd.Wait()
 	}()
-	go func() { _, _ = io.Copy(stderrBuf, io.LimitReader(stderr, int64(mcpCallMaxStderr)+1)) }()
+	// 持续读取 stderr 直到 EOF，超出上限的部分由 limitedBuffer 丢弃，避免子进程阻塞在 stderr 写入。
+	go func() { _, _ = io.Copy(stderrBuf, stderr) }()
 	reader := bufio.NewReader(stdout)
 	initResult, err := roundTrip(ctx, stdin, reader, 1, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
@@ -132,26 +134,31 @@ func callStdioMCPTool(ctx context.Context, command string, args []string, toolNa
 }
 
 type limitedBuffer struct {
+	mu  sync.Mutex
 	buf bytes.Buffer
 	max int
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// 始终报告已消费全部输入：截断时若返回较小的 n，io.Copy 会以 ErrShortWrite 终止，stderr 将不再被读取。
+	total := len(p)
 	remain := b.max - b.buf.Len()
 	if remain <= 0 {
-		return len(p), nil
+		return total, nil
 	}
 	if len(p) > remain {
 		p = p[:remain]
 	}
-	n, err := b.buf.Write(p)
-	if err != nil {
-		return n, err
+	if _, err := b.buf.Write(p); err != nil {
+		return 0, err
 	}
-	if n < len(p) {
-		return len(p), nil
-	}
-	return n, nil
+	return total, nil
 }
 
-func (b *limitedBuffer) String() string { return b.buf.String() }
+func (b *limitedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
