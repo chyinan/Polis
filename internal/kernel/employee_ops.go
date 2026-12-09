@@ -111,6 +111,10 @@ func (t EmployeeTools) executeTool(ctx context.Context, name, key string, raw []
 		if errors.As(e, &policyErr) {
 			return ToolResult{Data: policyErr.Rejection, Error: policyErr.Code.Error()}
 		}
+		var sizeErr core.ContentTooLargeError
+		if errors.As(e, &sizeErr) {
+			return ToolResult{Error: core.TooLarge.Error(), Detail: sizeErr.Error()}
+		}
 		var known core.Code
 		if errors.As(e, &known) {
 			return ToolResult{Error: known.Error()}

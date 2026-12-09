@@ -39,6 +39,19 @@ func (e ConflictError) Error() string {
 
 func (e ConflictError) Unwrap() error { return Conflict }
 
+// ContentTooLargeError reports a content size rejection in UTF-8 bytes while
+// still matching TooLarge through errors.Is.
+type ContentTooLargeError struct {
+	Bytes int
+	Limit int
+}
+
+func (e ContentTooLargeError) Error() string {
+	return fmt.Sprintf("content is %d UTF-8 bytes; the limit is %d bytes (non-ASCII characters such as Chinese count as multiple bytes); shorten the content and retry", e.Bytes, e.Limit)
+}
+
+func (e ContentTooLargeError) Unwrap() error { return TooLarge }
+
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,80}$`)
 
 func ValidID(id string) bool { return idPattern.MatchString(id) }
