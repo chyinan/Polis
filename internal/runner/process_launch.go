@@ -149,11 +149,18 @@ func NewProcessLaunchSpec(argv, environment []string, workingDirectory string, d
 		flags = []string{"setpgid", "pdeathsig_sigkill"}
 		groupPolicy = "process_group_pdeathsig"
 	}
+	// nil 表示沿用父进程环境（现有调用方行为不变）；非 nil 的空切片表示显式空环境，
+	// 必须保持非 nil，否则 os/exec 会回退到 os.Environ() 泄露父进程环境。
+	var launchEnvironment []string
+	if environment != nil {
+		launchEnvironment = make([]string, len(environment))
+		copy(launchEnvironment, environment)
+	}
 	return ProcessLaunchSpec{
 		SchemaVersion:        ProcessLaunchSpecSchema,
 		Executable:           argv[0],
 		Argv:                 append([]string(nil), argv...),
-		Environment:          append([]string(nil), environment...),
+		Environment:          launchEnvironment,
 		WorkingDirectory:     workingDirectory,
 		StdinMode:            "redirected_pipe_write",
 		StdoutMode:           "redirected_pipe_read",
