@@ -175,6 +175,7 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 	}
 	_ = json.Unmarshal(fields["receipt"], &receipt)
 	preview := string(result)
+	original := preview
 	if tool == "task_submit" && string(fields["error"]) == `"PEER_CHANGE_PENDING"` {
 		// Put the submission diagnosis and message metadata before the long body.
 		var message struct {
@@ -328,6 +329,21 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 					r.pending = false
 				}
 			}
+		}
+	}
+	if preview == original && len(fields["operator_instructions"]) > 0 && len([]rune(preview)) > 1500 {
+		// Attached instructions are repeated in polis_records; keep the tool outcome first.
+		ordered := struct {
+			Error                json.RawMessage `json:"error,omitempty"`
+			Detail               json.RawMessage `json:"detail,omitempty"`
+			Receipt              json.RawMessage `json:"receipt,omitempty"`
+			Data                 json.RawMessage `json:"data,omitempty"`
+			InboxError           json.RawMessage `json:"inbox_error,omitempty"`
+			PeerMessage          json.RawMessage `json:"peer_message,omitempty"`
+			OperatorInstructions json.RawMessage `json:"operator_instructions,omitempty"`
+		}{fields["error"], fields["detail"], fields["receipt"], fields["data"], fields["inbox_error"], fields["peer_message"], fields["operator_instructions"]}
+		if raw, err := json.Marshal(ordered); err == nil {
+			preview = string(raw)
 		}
 	}
 	if runes := []rune(preview); len(runes) > 1500 {
