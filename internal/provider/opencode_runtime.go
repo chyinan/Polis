@@ -358,7 +358,11 @@ func (s *openCodeSession) Turn(ctx context.Context, thread, prompt string, opts 
 		return res, err
 	}
 	res.ProviderEgress = 1
-	s.bridge.setHandler(h)
+	handler := h
+	if opts.CompactionState != nil {
+		handler = withOpenCodeCompactionRecovery(ctx, opts.CompactionState, res.StartedAt, h)
+	}
+	s.bridge.setHandler(handler)
 	var reply struct {
 		StopReason string
 		Usage      struct{ InputTokens, OutputTokens, TotalTokens int64 }
