@@ -401,8 +401,11 @@ func (s *openCodeSession) Stop(ctx context.Context) (runner.StopProof, error) {
 	if err == nil {
 		_ = s.process.Out.Close()
 		_ = s.process.Err.Close()
-		_ = os.Remove(filepath.Join(s.dir, "opencode.json"))
-		_ = os.Remove(s.dir)
+		// Termination is confirmed; remove this session's private runtime
+		// directory including any files the child wrote into it.
+		if s.dir != "" && strings.HasPrefix(filepath.Base(s.dir), "polis-opencode-") {
+			_ = os.RemoveAll(s.dir)
+		}
 	}
 	return proof, err
 }
