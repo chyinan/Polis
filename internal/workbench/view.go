@@ -490,6 +490,11 @@ func selectCurrentCheckpoint(rows []checkpointRow) checkpointRow {
 
 func checkpointPrecedes(left, right checkpointRow) bool {
 	// Session epochs are scoped to employees and can decrease after a handoff.
+	// A known higher session generation is a successor: it wins even when the
+	// predecessor never confirmed its stop (reconcile_required or stopping).
+	if left.SessionGeneration > 0 && right.SessionGeneration > 0 && left.SessionGeneration != right.SessionGeneration {
+		return left.SessionGeneration < right.SessionGeneration
+	}
 	leftStopped := left.SessionState == "stopped"
 	rightStopped := right.SessionState == "stopped"
 	if leftStopped != rightStopped {
