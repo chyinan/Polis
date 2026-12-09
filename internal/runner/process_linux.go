@@ -125,6 +125,16 @@ func (p *Process) Stop() (StopProof, error) {
 	if p.proof.stopped {
 		return p.proof, nil
 	}
+	// StartWithLaunchSpec sets Setpgid, so the child leads a process group whose
+	// pgid equals its pid. Children are not always bubblewrap with a private PID
+	// namespace (e.g. `opencode acp` is launched directly), and Pdeathsig is not
+	// inherited by grandchildren, so signal the whole group to stop descendants.
+	// The group is signalled even after a natural exit: while any member remains
+	// the pgid cannot be reused, and an empty group reports ESRCH.
+	pgid := p.cmd.Process.Pid
+	if e := syscall.Kill(-pgid, syscall.SIGKILL); e != nil && !errors.Is(e, syscall.ESRCH) {
+		return StopProof{}, e
+	}
 	// os.Process uses Go's process handle/pidfd; do not signal a possibly reused PID.
 	e := p.cmd.Process.Kill()
 	if e != nil && !errors.Is(e, os.ErrProcessDone) {
@@ -136,8 +146,6 @@ func (p *Process) Stop() (StopProof, error) {
 		return StopProof{}, errors.New("process termination unconfirmed")
 	}
 	p.In.Close()
-	// The production child is bubblewrap with a private PID namespace and
-	// --die-with-parent. Its namespace init death also destroys escaped descendants.
 	p.proof = StopProof{p.id, p.cmd.Process.Pid, true}
 	return p.proof, nil
 }
