@@ -28,7 +28,18 @@ type recoveryAction struct {
 	ResultPreview string    `json:"result_preview,omitempty"`
 }
 
+// workspaceCheckRecord keeps the latest workspace_check receipt across later
+// receiptless tools. Only runtime metadata is stored: a ValidID receipt, the
+// call ID, the time and a fixed validation enum.
+type workspaceCheckRecord struct {
+	ReceiptID        string    `json:"receipt_id"`
+	CallID           string    `json:"call_id"`
+	At               time.Time `json:"at"`
+	ValidationStatus string    `json:"validation_status,omitempty"`
+}
+
 type CompactionRecovery struct {
+	lastCheck                            *workspaceCheckRecord
 	home, cwd, nativeHome, task, command string
 	registered                           map[string]bool
 	threadTools                          map[string]map[string]bool
@@ -108,6 +119,13 @@ func (r *CompactionRecovery) writeSnapshot(tool string, at time.Time, status str
 	text := fmt.Sprintf("%s\nPolis task ID: %s. Runtime observation at %s: %s %s. Consult work_current for attributed instructions, checkpoint and result.", resumeInstruction, r.task, at.Format(time.RFC3339Nano), tool, status)
 	if r.last.ReceiptID != "" {
 		text += " Last recorded receipt: " + r.last.ReceiptID + "."
+	}
+	if check := r.lastCheck; check != nil && core.ValidID(check.ReceiptID) {
+		verdict := "UNKNOWN"
+		if check.ValidationStatus != "" {
+			verdict = check.ValidationStatus
+		}
+		text += " Last workspace_check receipt: " + check.ReceiptID + " (validation " + verdict + ")."
 	}
 	tmp, err := os.CreateTemp(r.home, ".resume-*")
 	if err != nil {
@@ -308,6 +326,22 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 			}
 		}
 	}
+	switch {
+	case tool == "workspace_check" && state == "returned" && core.ValidID(receipt.ID):
+		var report struct {
+			Status string `json:"status"`
+		}
+		_ = json.Unmarshal(fields["data"], &report)
+		verdict := ""
+		switch report.Status {
+		case "PASS", "FAIL":
+			verdict = report.Status
+		}
+		r.lastCheck = &workspaceCheckRecord{ReceiptID: receipt.ID, CallID: id, At: at, ValidationStatus: verdict}
+	case tool == "workspace_replace" && state == "returned":
+		// A changed workspace is no longer proven by the earlier receipt.
+		r.lastCheck = nil
+	}
 	if r.pending && state == "returned" && (tool == "work_current" || !r.synchronous) {
 		var snapshot json.RawMessage
 		snapshotAvailable := false
@@ -320,7 +354,11 @@ func (r *CompactionRecovery) afterTool(ctx context.Context, c *Client, opts Turn
 				snapshotAvailable = true
 			}
 		}
-		recovery, err := json.Marshal(map[string]any{"turn_started_at": r.turnStarted, "as_of": at, "last_tool_before_this_read": r.last, "polis_records": snapshot})
+		packet := map[string]any{"turn_started_at": r.turnStarted, "as_of": at, "last_tool_before_this_read": r.last, "polis_records": snapshot}
+		if r.lastCheck != nil {
+			packet["last_workspace_check"] = r.lastCheck
+		}
+		recovery, err := json.Marshal(packet)
 		if err == nil {
 			fields["compaction_recovery"] = recovery
 			if updated, err := json.Marshal(fields); err == nil {
