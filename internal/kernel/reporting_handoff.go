@@ -87,6 +87,16 @@ func withoutLatestManagerFeedback(note string) string {
 	return note
 }
 
+// managerRevisionNote keeps the assigned work order and replaces any earlier
+// manager feedback with the latest instructions.
+func managerRevisionNote(workOrder, instructions string) string {
+	note := latestManagerFeedbackLabel + instructions
+	if workOrder = withoutLatestManagerFeedback(workOrder); workOrder != "" {
+		note = workOrder + "\n\n" + note
+	}
+	return note
+}
+
 func supervisorContract() taskvalidation.AcceptanceContract {
 	return taskvalidation.AcceptanceContract{Revision: taskvalidation.AcceptanceContractRevision, RequiredText: []string{"decision", "instructions"}}
 }
@@ -384,11 +394,7 @@ FROM events WHERE company_id=$1 AND kind='task.handoff.revise' AND payload->>'so
 				}
 				_, err = tx.Exec(ctx, "UPDATE maintenance_cases SET status='verification_failed',passed=false,reviewed_commit='',updated_at=now() WHERE company_id=$1 AND id=$2", s.company, caseID)
 				if err == nil {
-					note := latestManagerFeedbackLabel + choice.Instructions
-				if workOrder := withoutLatestManagerFeedback(parent.FlowNote); workOrder != "" {
-					note = workOrder + "\n\n" + note
-				}
-				_, err = tx.Exec(ctx, "UPDATE tasks SET state='ready',flow_phase='assigned',generation=generation+1,flow_note=$3 WHERE company_id=$1 AND id=$2", s.company, parentID, note)
+					_, err = tx.Exec(ctx, "UPDATE tasks SET state='ready',flow_phase='assigned',generation=generation+1,flow_note=$3 WHERE company_id=$1 AND id=$2", s.company, parentID, managerRevisionNote(parent.FlowNote, choice.Instructions))
 				}
 			} else {
 				_, err = tx.Exec(ctx, "UPDATE tasks SET state='completed' WHERE company_id=$1 AND id=$2", s.company, parentID)
@@ -401,7 +407,7 @@ FROM events WHERE company_id=$1 AND kind='task.handoff.revise' AND payload->>'so
 					if err = json.Unmarshal(raw, &contract); err != nil {
 						return err
 					}
-					err = k.insertHandoff(ctx, tx, s, t, parent.Owner, "revision", "Manager feedback: "+choice.Instructions+"\n"+t.FlowNote, contract)
+					err = k.insertHandoff(ctx, tx, s, t, parent.Owner, "revision", managerRevisionNote(parent.FlowNote, choice.Instructions), contract)
 				}
 			}
 		default:
