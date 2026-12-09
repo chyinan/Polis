@@ -1172,17 +1172,28 @@ func taskView(row taskRow, revisions map[string]taskRevisionRow, workspaces map[
 		if row.State == "candidate" {
 			acceptance = "candidate"
 		}
+		// 产物按随机 ID 排序，不代表提交先后；按优先级聚合，使结果与切片顺序无关。
+		hasPassed, hasPending, hasFailed := false, false, false
 		for _, artifact := range artifacts {
 			if artifact.TaskID != row.ID {
 				continue
 			}
-			if artifact.Verdict == "passed" {
-				acceptance = "passed"
-			} else if artifact.Verdict == "failed" || artifact.Verdict == "invalidated" {
-				acceptance = "failed"
-			} else {
-				acceptance = "candidate"
+			switch artifact.Verdict {
+			case "passed":
+				hasPassed = true
+			case "failed", "invalidated":
+				hasFailed = true
+			default:
+				hasPending = true
 			}
+		}
+		switch {
+		case hasPassed:
+			acceptance = "passed"
+		case hasPending:
+			acceptance = "candidate"
+		case hasFailed:
+			acceptance = "failed"
 		}
 	}
 	title := reportingTaskTitle(row.FlowPhase, row.Kind)
