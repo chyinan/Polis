@@ -79,7 +79,7 @@ func effectiveReconnectDeadline(input ReconnectDeadlineInput) time.Time {
 	candidates = append(candidates, input.TotalTurnDeadline, input.OuterDeadline)
 	var deadline time.Time
 	for _, candidate := range candidates {
-		if candidate.IsZero() || candidate.Before(input.Now) {
+		if candidate.IsZero() {
 			continue
 		}
 		if deadline.IsZero() || candidate.Before(deadline) {
