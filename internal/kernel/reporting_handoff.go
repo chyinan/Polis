@@ -73,6 +73,20 @@ func (k *Kernel) insertHandoff(ctx context.Context, tx pgx.Tx, s Scope, parent T
 	return appendEvent(ctx, tx, s, "task.handoff."+phase, map[string]string{"id": id, "source_task": parent.ID, "employee": owner})
 }
 
+const latestManagerFeedbackLabel = "Latest manager feedback: "
+
+// withoutLatestManagerFeedback drops the feedback paragraph appended by an
+// earlier maintenance revise so a new return replaces it instead of stacking.
+func withoutLatestManagerFeedback(note string) string {
+	if strings.HasPrefix(note, latestManagerFeedbackLabel) {
+		return ""
+	}
+	if i := strings.Index(note, "\n\n"+latestManagerFeedbackLabel); i >= 0 {
+		return note[:i]
+	}
+	return note
+}
+
 func supervisorContract() taskvalidation.AcceptanceContract {
 	return taskvalidation.AcceptanceContract{Revision: taskvalidation.AcceptanceContractRevision, RequiredText: []string{"decision", "instructions"}}
 }
@@ -370,9 +384,9 @@ FROM events WHERE company_id=$1 AND kind='task.handoff.revise' AND payload->>'so
 				}
 				_, err = tx.Exec(ctx, "UPDATE maintenance_cases SET status='verification_failed',passed=false,reviewed_commit='',updated_at=now() WHERE company_id=$1 AND id=$2", s.company, caseID)
 				if err == nil {
-					note := "Latest manager feedback: " + choice.Instructions
-				if parent.FlowNote != "" {
-					note = parent.FlowNote + "\n\n" + note
+					note := latestManagerFeedbackLabel + choice.Instructions
+				if workOrder := withoutLatestManagerFeedback(parent.FlowNote); workOrder != "" {
+					note = workOrder + "\n\n" + note
 				}
 				_, err = tx.Exec(ctx, "UPDATE tasks SET state='ready',flow_phase='assigned',generation=generation+1,flow_note=$3 WHERE company_id=$1 AND id=$2", s.company, parentID, note)
 				}
