@@ -149,11 +149,24 @@ func roundTrip(ctx context.Context, stdin io.Writer, reader *bufio.Reader, id in
 		}
 		var message struct {
 			ID     json.RawMessage `json:"id"`
+			Method json.RawMessage `json:"method"`
 			Result json.RawMessage `json:"result"`
 			Error  json.RawMessage `json:"error"`
 		}
 		if err = json.Unmarshal(body, &message); err != nil {
 			return nil, core.Malformed
+		}
+		// 带 method 的消息是服务端发来的请求或通知，其 id 与客户端请求 id
+		// 属于不同命名空间，不能当作本次请求的响应；继续读取下一条。
+		if method := string(bytes.TrimSpace(message.Method)); method != "" && method != "null" && method != `""` {
+			if rawID := bytes.TrimSpace(message.ID); len(rawID) > 0 && string(rawID) != "null" {
+				_ = writeMCP(stdin, map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(rawID),
+					"error":   map[string]any{"code": -32601, "message": "method not found"},
+				})
+			}
+			continue
 		}
 		if !matchesJSONResponseID(message.ID, id) {
 			continue
