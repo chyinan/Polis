@@ -49,7 +49,11 @@ func TestCheckOutcomesAcceptsFeatureEvidence(t *testing.T) {
 	}
 }
 
-func TestCheckOutcomesRejectsFeatureWithoutSuite(t *testing.T) {
+// The operator chose the wide HasRegressionEvidence rule: added test files
+// that need new code to build (or pass strictly more tests) are sufficient on
+// their own. The unmodified baseline suite and the recorded new test names are
+// informational and do not gate promotion.
+func TestCheckOutcomesWideRuleAcceptsFeatureWithoutSuite(t *testing.T) {
 	for name, edit := range map[string]func(map[string]any){
 		"no baseline suite": func(f map[string]any) {
 			delete(f, "baselineSuite")
@@ -66,11 +70,25 @@ func TestCheckOutcomesRejectsFeatureWithoutSuite(t *testing.T) {
 		"blank new test": func(f map[string]any) {
 			f["newTests"] = []string{" "}
 		},
+		"green baseline, candidate passes more": func(f map[string]any) {
+			f["baseline"] = map[string]any{"exitCode": 0, "outcome": "passed", "testsPassed": 3}
+		},
+	} {
+		r := decodeFeatureReceipt(t, featureReceipt, edit)
+		if err := r.checkOutcomes(false); err != nil {
+			t.Errorf("%s: wide rule rejected: %v", name, err)
+		}
+	}
+}
+
+// Even the wide rule refuses changes that prove nothing.
+func TestCheckOutcomesWideRuleRejectsUnprovenFeature(t *testing.T) {
+	for name, edit := range map[string]func(map[string]any){
 		"no added test files": func(f map[string]any) {
 			delete(f, "regressionTests")
 		},
-		"baseline only passes": func(f map[string]any) {
-			f["baseline"] = map[string]any{"exitCode": 0, "outcome": "passed", "testsPassed": 3}
+		"added tests already pass on baseline": func(f map[string]any) {
+			f["baseline"] = map[string]any{"exitCode": 0, "outcome": "passed", "testsPassed": 4}
 		},
 	} {
 		r := decodeFeatureReceipt(t, featureReceipt, edit)

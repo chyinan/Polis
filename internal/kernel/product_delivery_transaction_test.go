@@ -311,7 +311,7 @@ func activateProductDeliveryWorker(t *testing.T, k *Kernel, scope Scope, task Ta
 	if err != nil {
 		t.Fatal(err)
 	}
-	process, err := runner.Start(binding.SessionID(), []string{"/bin/sleep", "60"}, nil)
+	process, err := runner.Start(binding.SessionID(), fakeWorkerArgv(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

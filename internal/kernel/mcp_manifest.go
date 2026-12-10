@@ -19,6 +19,7 @@ type ParsedMCPDocument struct {
 	Command          *string
 	Args             []string
 	DescriptorDigest string
+	Network          string
 }
 
 type mcpManifestDocument struct {
@@ -28,6 +29,7 @@ type mcpManifestDocument struct {
 	Command   string   `json:"command,omitempty"`
 	Endpoint  string   `json:"endpoint,omitempty"`
 	Args      []string `json:"args"`
+	Network   string   `json:"network,omitempty"`
 	Executed  bool     `json:"executed"`
 	Connected bool     `json:"connected"`
 }
@@ -72,15 +74,27 @@ func ParseMCPDocument(document []byte) (ParsedMCPDocument, error) {
 			return ParsedMCPDocument{}, core.Malformed
 		}
 	}
+	network := strings.TrimSpace(fields["network"])
+	if network == "" {
+		network = "none"
+	}
+	if network != "none" && network != "external" {
+		return ParsedMCPDocument{}, core.Malformed
+	}
 	id, err := packageIDFromSkillName(name)
 	if err != nil {
 		return ParsedMCPDocument{}, err
 	}
-	canonical, err := json.Marshal(mcpManifestDocument{Format: mcpManifestFormat, Name: name, Transport: transport, Command: command, Endpoint: endpoint, Args: args, Executed: false, Connected: false})
+	// Only an external declaration enters the digest, so existing definitions keep theirs.
+	digestNetwork := ""
+	if network == "external" {
+		digestNetwork = network
+	}
+	canonical, err := json.Marshal(mcpManifestDocument{Format: mcpManifestFormat, Name: name, Transport: transport, Command: command, Endpoint: endpoint, Args: args, Network: digestNetwork, Executed: false, Connected: false})
 	if err != nil {
 		return ParsedMCPDocument{}, err
 	}
-	parsed := ParsedMCPDocument{ID: id, Name: name, Transport: transport, Args: args, DescriptorDigest: contentDigest(canonical)}
+	parsed := ParsedMCPDocument{ID: id, Name: name, Transport: transport, Args: args, DescriptorDigest: contentDigest(canonical), Network: network}
 	if command != "" {
 		parsed.Command = &command
 	}
@@ -92,7 +106,7 @@ func ParseMCPDocument(document []byte) (ParsedMCPDocument, error) {
 
 func allowedMCPKey(key string) bool {
 	switch key {
-	case "name", "transport", "command", "endpoint", "args":
+	case "name", "transport", "command", "endpoint", "args", "network":
 		return true
 	default:
 		return false

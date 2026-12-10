@@ -76,6 +76,9 @@ func (tx *inspectionSummaryTx) QueryRow(_ context.Context, sql string, _ ...any)
 }
 
 func (tx *inspectionSummaryTx) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, "operator_instructions") {
+		return &inspectionSummaryRows{}, nil
+	}
 	if !strings.Contains(sql, "inspection_summary") {
 		return nil, fmt.Errorf("unexpected history query: %s", sql)
 	}

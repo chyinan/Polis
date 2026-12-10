@@ -37,6 +37,15 @@ function caseStatus(item: MaintenanceCase): StatusBadgeProps {
   }
 }
 
+// trialReason is "code" or "code: detail"; show the Chinese text plus the detail.
+function trialReasonText(value: string): string | undefined {
+  const index = value.indexOf(': ');
+  const code = index < 0 ? value : value.slice(0, index);
+  const text = evolutionReasons[code];
+  if (!text) return undefined;
+  return index < 0 ? text : `${text}（${value.slice(index + 2)}）`;
+}
+
 function DailyResults({cases, select}: {cases: readonly MaintenanceCase[]; select: (id: string) => void}) {
   const day = new Date().toDateString();
   const results = cases.filter(item => item.updatedAt && new Date(item.updatedAt).toDateString() === day &&
@@ -47,7 +56,7 @@ function DailyResults({cases, select}: {cases: readonly MaintenanceCase[]; selec
   function entry(item: MaintenanceCase) {
     const paragraphs = (item.inspectionSummary ?? '').split(/\n\s*\n/);
     const note = /^(批准|接收)/.test(paragraphs[0]) && paragraphs.length > 1 ? paragraphs[1] : paragraphs[0];
-    const reason = evolutionReasons[item.trialReason || note];
+    const reason = trialReasonText(item.trialReason || note);
     return <article key={item.id}>
       <button type="button" className={styles.subject} onClick={() => select(item.id)}>{item.title} · {caseStatus(item).label} · {item.evidence.candidateCommit.slice(0,8)}</button>
       <p className={styles.description}>{item.trialStatus==='failed' ? reason || '隔离试跑失败' : evolutionReasons[note] || note || reason}</p>
@@ -70,7 +79,7 @@ export function EvolutionProgress({api, companyId}: PageProps) {
       {item.managerName && <span> · 负责人 {item.managerName}</span>}
       {item.evidence.candidateCommit && <code> · {item.evidence.candidateCommit.slice(0,8)}</code>}
       <p className={styles.description}>{item.inspectionSummary || item.description.split('\n')[0]}</p>
-      {item.trialReason && <p>{evolutionReasons[item.trialReason] ?? item.trialReason}</p>}
+      {item.trialReason && <p>{trialReasonText(item.trialReason) ?? item.trialReason}</p>}
     </article>)}
     {queue.data?.evolution?.nextAttemptAt && <p>下次检查 · {formatEventTime(queue.data.evolution.nextAttemptAt)}</p>}
   </Panel>;
@@ -330,7 +339,7 @@ function CasePanel({api, companyId, item, auto, configured, readError}: PageProp
     </details>}
     {evidence.diff && <details className={styles.evidence}><summary>源码补丁</summary><pre>{evidence.diff}</pre></details>}
     {evidence.testEvidence && <details className={styles.evidence}><summary>验证记录 · {evidence.passed ? '通过' : '未通过'}</summary><pre>{verificationReport(evidence.testEvidence)}</pre></details>}
-    {item.trialReason && (evolutionReasons[item.trialReason] ? <Row label="试跑结果">{evolutionReasons[item.trialReason]}</Row>
+    {item.trialReason && (trialReasonText(item.trialReason) ? <Row label="试跑结果">{trialReasonText(item.trialReason)}</Row>
       : <details className={styles.evidence}><summary>试跑记录</summary><pre className={styles.result}>{item.trialReason}</pre></details>)}
     {readError && <ErrorState message={readError.message} title="工单更新失败" />}
     {action.isError && <ErrorState message={action.error.message} title="操作失败" />}

@@ -58,6 +58,10 @@ func (tx *openInspectionTx) QueryRow(_ context.Context, sql string, _ ...any) pg
 }
 
 func (tx *openInspectionTx) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, "FROM operator_instructions") {
+		// No pending operator guidance in this scenario.
+		return openInspectionRows{}, nil
+	}
 	if !strings.Contains(sql, "inspection_summary") {
 		return nil, fmt.Errorf("unexpected history query: %s", sql)
 	}

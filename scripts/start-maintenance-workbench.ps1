@@ -92,7 +92,8 @@ function Update-SourceSnapshot([string] $destination) {
         Invoke-Git ($sourceGit + @('add', '--force', "--pathspec-from-file=$pathList", '--pathspec-file-nul')) | Out-Null
         $tree = Invoke-Git ($sourceGit + @('write-tree'))
     } finally {
-        [Environment]::SetEnvironmentVariable('GIT_INDEX_FILE', $oldIndex, 'Process')
+        if ($null -eq $oldIndex) { Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue }
+        else { [Environment]::SetEnvironmentVariable('GIT_INDEX_FILE', $oldIndex, 'Process') }
         [IO.File]::Delete($index)
         [IO.File]::Delete($pathList)
     }
@@ -192,7 +193,7 @@ if ($Repository) {
 $settings = @{
     POLIS_MAINTENANCE_REPOSITORY = $Repository
     POLIS_MAINTENANCE_STATE_ROOT = (Join-Path $DataRoot 'worktrees')
-    POLIS_DESKTOP_DATA_ROOT = (Join-Path $DataRoot 'desktop')
+    POLIS_DESKTOP_DATA_ROOT = (Join-Path $env:LOCALAPPDATA 'Polis')
     POLIS_DESKTOP_POLIS_EXE = (Join-Path $product 'desktop\src-tauri\target\release\polis.exe')
     POLIS_DESKTOP_POSTGRES_ROOT = (Join-Path $product '.tools\pg-windows-runtime')
     POLIS_MAINTENANCE_OPERATOR_SCRIPTS = $PSScriptRoot
@@ -260,9 +261,21 @@ Write-Host "Selected backend baseline: $($settings.POLIS_MAINTENANCE_BASE_COMMIT
 foreach ($required in @($desktop, $settings.POLIS_DESKTOP_POLIS_EXE, (Join-Path $settings.POLIS_DESKTOP_POSTGRES_ROOT 'bin\postgres.exe'))) {
     if (!(Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing desktop runtime file: $required" }
 }
+# Executables launched from inside the source checkout may be denied writes by the
+# workspace host, so run the desktop host and PostgreSQL from copies under DataRoot.
+$runBin = Join-Path $DataRoot 'desktop-bin'
+Assert-PlainPath $runBin
+[IO.Directory]::CreateDirectory($runBin) | Out-Null
+$runDesktop = Join-Path $runBin 'polis-desktop.exe'
+Copy-Item -LiteralPath $desktop -Destination $runDesktop -Force
+$runPostgres = Join-Path $DataRoot 'pg-runtime'
+Assert-PlainPath $runPostgres
+& robocopy $settings.POLIS_DESKTOP_POSTGRES_ROOT $runPostgres /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "Failed to stage the PostgreSQL runtime ($LASTEXITCODE)." }
+$settings.POLIS_DESKTOP_POSTGRES_ROOT = $runPostgres
 $start = [Diagnostics.ProcessStartInfo]::new()
-$start.FileName = $desktop
-$start.WorkingDirectory = [IO.Path]::GetDirectoryName($desktop)
+$start.FileName = $runDesktop
+$start.WorkingDirectory = $runBin
 $start.UseShellExecute = $false
 foreach ($key in $settings.Keys) { $start.EnvironmentVariables[$key] = $settings[$key] }
 [Diagnostics.Process]::Start($start).Dispose()

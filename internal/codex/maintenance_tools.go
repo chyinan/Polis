@@ -29,6 +29,7 @@ func MaintenanceTaskTools(phase string, exploration bool) []any {
 		{"repository_list", "List one source directory. Use an empty path for the root. A supervisor sees the immutable base while planning or the verified candidate while reviewing.", map[string]any{"path": path}},
 		{"repository_read", "Read a source file. Large files return a page of text with nextOffset for the next call.", map[string]any{"path": path, "offset": offset}},
 		{"repository_search", "Search for literal, case-sensitive text in the assigned source. An empty path searches the repository. Narrow the path if the search returns 64 matches.", map[string]any{"path": path, "query": map[string]any{"type": "string", "minLength": 1, "maxLength": 256}}},
+		{"memory_update", "Append one lesson to your own long-term MEMORY.md, which is shown to you at the start of every future round. Record durable, reusable facts: what failed and why, commands that work, pitfalls to avoid. Never record credentials.", map[string]any{"entry": map[string]any{"type": "string", "minLength": 1, "maxLength": 2048}}},
 	})...)
 	if exploration && phase != "review" {
 		tools = append(tools, productTools([]peerToolDefinition{
@@ -47,8 +48,8 @@ func MaintenanceTaskTools(phase string, exploration bool) []any {
 		{"repository_write", "Create or replace a text file in the assigned checkout. For small changes to existing files use repository_edit.", map[string]any{"path": path, "content": content}},
 		{"repository_edit", "Replace one unique exact text occurrence in an existing file. Use enough surrounding context to identify the edit uniquely.", map[string]any{"path": path, "before": content, "after": content}},
 		{"repository_remove", "Remove one file from the assigned maintenance checkout.", map[string]any{"path": path}},
-		{"repository_exec", "Run one read-only diagnostic command in the assigned checkout. argv is an array, never a shell string. Allowed: git status|log|diff|show|ls-files and go vet|list. Shell metacharacters, absolute or parent paths, and flags that run programs or write files are refused without starting a process. Runs offline with a 30s limit, a 64 KiB output cap and no inherited credentials. It cannot run tests: tests run only through repository_verify.", map[string]any{"argv": map[string]any{"type": "array", "minItems": 1, "maxItems": 32, "items": map[string]any{"type": "string", "maxLength": 1024}}}},
 		{"repository_diff", "Review changes against the pinned base. Large patches return a page of text with nextOffset for the next call.", map[string]any{"offset": offset}},
+		{"repository_exec", "Run one command (argv, no shell) against a snapshot of your current changes in the offline verifier container, for example [\"go\",\"build\",\"./...\"]. It cannot change the checkout or reach the network, and its output is diagnostic only; repository_verify remains the only submission.", map[string]any{"command": map[string]any{"type": "array", "minItems": 1, "maxItems": 32, "items": map[string]any{"type": "string", "maxLength": 1024}}}},
 		{"repository_verify", "Freeze the changed source and run the configured checks against the base and candidate. This submits a passing candidate and its patch for review.", nil},
 	})...)
 }

@@ -28,7 +28,7 @@ func TestRepositoryExecIsRegisteredMaintenanceTool(t *testing.T) {
 	}
 	schema := tool["inputSchema"].(map[string]any)
 	required, _ := schema["required"].([]string)
-	if len(required) != 1 || required[0] != "argv" || schema["additionalProperties"] != false {
+	if len(required) != 1 || required[0] != "command" || schema["additionalProperties"] != false {
 		t.Fatalf("repository_exec schema = %+v", schema)
 	}
 	for _, phase := range []string{"plan", "review"} {
@@ -47,13 +47,13 @@ func TestRepositoryExecIsRegisteredMaintenanceTool(t *testing.T) {
 func TestRepositoryExecDeniedForSupervisor(t *testing.T) {
 	for _, phase := range []string{"plan", "review"} {
 		employee := EmployeeTools{ProductSurface: true, Maintenance: &MaintenanceEmployeeTools{SupervisorPhase: phase}}
-		if _, err := employee.call(context.Background(), "repository_exec", "exec", []byte(`{"argv":["git","status"]}`)); err != core.Denied {
+		if _, err := employee.call(context.Background(), "repository_exec", "exec", []byte(`{"command":["git","status"]}`)); err != core.Denied {
 			t.Fatalf("%s supervisor repository_exec: %v", phase, err)
 		}
 	}
 	// An ordinary employee without a maintenance case is refused as well.
 	ordinary := EmployeeTools{ProductSurface: true}
-	if _, err := ordinary.call(context.Background(), "repository_exec", "exec", []byte(`{"argv":["git","status"]}`)); err != core.Denied {
+	if _, err := ordinary.call(context.Background(), "repository_exec", "exec", []byte(`{"command":["git","status"]}`)); err != core.Denied {
 		t.Fatalf("ordinary employee repository_exec: %v", err)
 	}
 }

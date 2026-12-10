@@ -34,6 +34,8 @@ func newPeerHardeningEnv(t *testing.T, toolLimit int64) peerHardeningEnv {
 	var err error
 	env.k, err = Open(env.ctx, dsn, t.TempDir())
 	must(t, err)
+	// Register first so a failed setup step still releases the runtime advisory lock.
+	t.Cleanup(env.k.Close)
 	env.scope, err = env.k.TXCreateCompany(env.ctx, "r03a-hardening-"+newID())
 	must(t, err)
 	env.fixture, err = env.k.TXCreatePeerFixture(env.ctx, env.scope, "r03a-hardening-"+newID())
@@ -63,7 +65,6 @@ func newPeerHardeningEnv(t *testing.T, toolLimit int64) peerHardeningEnv {
 		if frontendStopErr == nil {
 			_ = env.k.TXConfirmStopped(context.Background(), env.frontend, frontendProof)
 		}
-		env.k.Close()
 	})
 	return env
 }

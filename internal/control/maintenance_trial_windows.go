@@ -155,7 +155,7 @@ func trialFailure(stderr []byte) error {
 	stages := map[string]string{
 		"tools": "本地试跑工具", "approval": "自进化公司与审批记录", "source": "源码版本",
 		"docker": "本地 Docker 服务", "builder": "Go 验证镜像", "database_image": "PostgreSQL 18 镜像",
-		"proxy_image": "nginx:1.27-alpine 镜像", "build": "候选构建", "database": "临时数据库",
+		"proxy_image": "nginx:1.27-alpine 镜像", "frontend_image": "polis-maintenance-node:local 镜像（运行 prepare-maintenance-image.ps1 生成）", "build": "候选构建", "database": "临时数据库",
 		"migration": "数据库迁移", "proxy": "本地试跑入口", "health": "候选启动与版本检查",
 		"workload": "候选工作负载", "cleanup": "临时环境清理",
 	}
@@ -164,7 +164,7 @@ func trialFailure(stderr []byte) error {
 		if name := stages[stage]; found && name != "" {
 			code := "trial_" + stage + "_failed"
 			switch stage {
-			case "tools", "docker", "builder", "database_image", "proxy_image":
+			case "tools", "docker", "builder", "database_image", "proxy_image", "frontend_image":
 				code = "trial_setup_unavailable"
 			}
 			return core.ConflictError{CurrentState: code, Reason: "隔离试跑失败，请检查" + name}

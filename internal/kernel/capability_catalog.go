@@ -36,6 +36,7 @@ type MCPServerDefinition struct {
 	Args             json.RawMessage `json:"args"`
 	DescriptorDigest string          `json:"descriptorDigest"`
 	Status           string          `json:"status"`
+	Network          string          `json:"network,omitempty"`
 	Qualification    json.RawMessage `json:"qualification"`
 	CreatedAt        string          `json:"createdAt"`
 }
@@ -91,6 +92,8 @@ type MCPServerDefinitionInput struct {
 	Command          *string
 	Args             []string
 	DescriptorDigest string
+	// Network is "none" (default) or "external" for servers that reach the internet.
+	Network string
 }
 
 func (k *Kernel) ListCapabilityCatalog(ctx context.Context, companyID string) (CapabilityCatalog, error) {
@@ -489,6 +492,12 @@ func (k *Kernel) TXRegisterMCPServerDefinition(ctx context.Context, companyID st
 	if input.Transport == "streamable_http" && strings.TrimSpace(valueOrEmpty(input.Endpoint)) == "" {
 		return MCPServerDefinition{}, core.Malformed
 	}
+	if input.Network == "" {
+		input.Network = "none"
+	}
+	if input.Network != "none" && input.Network != "external" {
+		return MCPServerDefinition{}, core.Malformed
+	}
 	args, err := json.Marshal(input.Args)
 	if err != nil {
 		return MCPServerDefinition{}, core.Malformed
@@ -502,9 +511,9 @@ func (k *Kernel) TXRegisterMCPServerDefinition(ctx context.Context, companyID st
 	if err := ensureCapabilityCatalogCompanyWritable(ctx, tx, companyID); err != nil {
 		return MCPServerDefinition{}, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO mcp_server_definitions(company_id,id,name,transport,endpoint,command,args,descriptor_digest,status)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,'unverified')
-RETURNING id,name,transport,endpoint,command,args,descriptor_digest,status,created_at::text`, companyID, input.ID, strings.TrimSpace(input.Name), input.Transport, input.Endpoint, input.Command, args, strings.TrimSpace(input.DescriptorDigest)).Scan(&item.ID, &item.Name, &item.Transport, &item.Endpoint, &item.Command, &item.Args, &item.DescriptorDigest, &item.Status, &item.CreatedAt)
+	err = tx.QueryRow(ctx, `INSERT INTO mcp_server_definitions(company_id,id,name,transport,endpoint,command,args,descriptor_digest,status,network)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,'unverified',$9)
+RETURNING id,name,transport,endpoint,command,args,descriptor_digest,status,network,created_at::text`, companyID, input.ID, strings.TrimSpace(input.Name), input.Transport, input.Endpoint, input.Command, args, strings.TrimSpace(input.DescriptorDigest), input.Network).Scan(&item.ID, &item.Name, &item.Transport, &item.Endpoint, &item.Command, &item.Args, &item.DescriptorDigest, &item.Status, &item.Network, &item.CreatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return MCPServerDefinition{}, core.Conflict
@@ -588,7 +597,7 @@ func (k *Kernel) TXImportMCPDocument(ctx context.Context, companyID string, docu
 		return MCPServerDefinition{}, err
 	}
 	return k.TXRegisterMCPServerDefinition(ctx, companyID, MCPServerDefinitionInput{
-		ID: parsed.ID, Name: parsed.Name, Transport: parsed.Transport, Endpoint: parsed.Endpoint, Command: parsed.Command, Args: parsed.Args, DescriptorDigest: parsed.DescriptorDigest,
+		ID: parsed.ID, Name: parsed.Name, Transport: parsed.Transport, Endpoint: parsed.Endpoint, Command: parsed.Command, Args: parsed.Args, DescriptorDigest: parsed.DescriptorDigest, Network: parsed.Network,
 	})
 }
 
@@ -596,10 +605,10 @@ func (k *Kernel) QualifyRegisteredMCP(ctx context.Context, companyID, serverID s
 	if !core.ValidID(companyID) || !core.ValidID(serverID) {
 		return MCPServerDefinition{}, core.Malformed
 	}
-	var transport, status, name string
+	var transport, status, name, network string
 	var endpoint, command *string
 	var argsRaw []byte
-	err := k.pool.QueryRow(ctx, `SELECT name,transport,endpoint,command,args,status FROM mcp_server_definitions WHERE company_id=$1 AND id=$2`, companyID, serverID).Scan(&name, &transport, &endpoint, &command, &argsRaw, &status)
+	err := k.pool.QueryRow(ctx, `SELECT name,transport,endpoint,command,args,status,network FROM mcp_server_definitions WHERE company_id=$1 AND id=$2`, companyID, serverID).Scan(&name, &transport, &endpoint, &command, &argsRaw, &status, &network)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MCPServerDefinition{}, core.OutOfScope
 	}
@@ -625,7 +634,8 @@ func (k *Kernel) QualifyRegisteredMCP(ctx context.Context, companyID, serverID s
 			return MCPServerDefinition{}, core.Malformed
 		}
 		result, probeErr = QualifyStdioMCP(ctx, *command, args)
-		networkAccess = false
+		// The probe makes no tool calls; record the operator's declared egress.
+		networkAccess = network == "external"
 	case "streamable_http":
 		if endpoint == nil {
 			return MCPServerDefinition{}, core.Denied
@@ -645,7 +655,7 @@ func (k *Kernel) QualifyRegisteredMCP(ctx context.Context, companyID, serverID s
 		"scriptsExecuted": false, "networkAccess": networkAccess, "networkRestricted": result.NetworkRestricted,
 		"probeStatus": "passed", "protocolVersion": result.ProtocolVersion, "serverName": result.ServerName,
 		"serverVersion": result.ServerVersion, "toolNames": result.ToolNames, "toolDescriptors": result.ToolDescriptors, "toolsCalled": result.ToolsCalled,
-		"resourceSummaries": result.ResourceSummaries, "resourcesRead": 0, "transport": transport,
+		"resourceSummaries": result.ResourceSummaries, "resourcesRead": 0, "transport": transport, "network": network,
 	})
 	if err != nil {
 		return MCPServerDefinition{}, err

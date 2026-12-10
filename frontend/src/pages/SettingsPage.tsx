@@ -2,7 +2,7 @@
 
 import {useEffect, useState, type ReactNode} from 'react';
 import {useNavigate} from 'react-router-dom';
-import {Archive, Bot, Brain, Check, Cpu, Database, FlaskConical, Globe, HardDrive, KeyRound, Radio, Sparkles, SquareTerminal, TriangleAlert, type LucideIcon} from 'lucide-react';
+import {Archive, Bot, Brain, Check, Cpu, Database, FlaskConical, Globe, HardDrive, KeyRound, Radio, RotateCw, Sparkles, SquareTerminal, TriangleAlert, type LucideIcon} from 'lucide-react';
 import type {WorkbenchApi} from '../data/workbench-api';
 import {useArchiveCompany, useCapabilityCatalog, useCodexModelCatalog, useCompanyList, useCompanyOverview, useRestartRuntime, useRuntimeSettings, useUpdateCompany, useUpdateRuntimeSettings} from '../data/workbench-query';
 import type {CompanySummaryView, RuntimeReadiness, RuntimeSettingsView, ViewMeta} from '../domain/workbench';
@@ -12,6 +12,7 @@ import {StatusBadge} from '../components/status-badge/StatusBadge';
 import {EmptyNote, PageHeader, Panel, QueryState, Row, SaveBar, Tabs, TechnicalDetails, type Tone} from '../components/page-kit/PageKit';
 import {CapabilityCatalogPanel} from './CapabilityCatalogPanel';
 import {RosterEditor} from './RosterEditor';
+import {isDesktopHost, restartLocalServices} from '../lib/desktop-bridge';
 import shared from '../styles/workbench.module.css';
 import styles from './SettingsPage.module.css';
 
@@ -235,6 +236,23 @@ function RuntimeSettings({api, runtime}: Readonly<{api: WorkbenchApi; runtime: R
         : runtime.runtimeReadiness === 'ready' ? {label: '运行时就绪', tone: 'success'}
           : {label: labelDisplayValue(runtime.runtimeReadiness), tone: 'warning'};
 
+  const [restarting, setRestarting] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
+  const desktop = isDesktopHost();
+
+  // Desktop-only: restarts the local backend and database through the shell.
+  async function restartDesktopServices(): Promise<void> {
+    setRestarting(true);
+    setRestartError(null);
+    try {
+      await restartLocalServices();
+    } catch (errorValue) {
+      setRestartError(errorValue instanceof Error ? errorValue.message : '重启运行时失败');
+    } finally {
+      setRestarting(false);
+    }
+  }
+
   function changeProvider(next: string): void {
     setProvider(next);
     setApiKey('');
@@ -316,7 +334,11 @@ function RuntimeSettings({api, runtime}: Readonly<{api: WorkbenchApi; runtime: R
         <small>{providerList.find(item => item.id === runtime.provider)?.name ?? runtime.provider} · 运行时 {labelDisplayValue(runtime.runtimeVersion)}</small>
       </div>
       <StatusBadge label={status.label} tone={status.tone} />
+      <button className={shared.textButton} disabled={!desktop || restarting} onClick={() => { void restartDesktopServices(); }} title={desktop ? undefined : '仅桌面端支持'} type="button">
+        <RotateCw aria-hidden="true" size={14} /> {restarting ? '正在重启…' : desktop ? '重启运行时' : '重启运行时（仅桌面端支持）'}
+      </button>
     </section>
+    {restartError !== null ? <EmptyNote>重启失败：{restartError}</EmptyNote> : null}
 
     <div className={styles.serviceGrid}>
       {services.map(service => <div className={styles.service} data-ready={isReady(service.status)} key={service.label}>

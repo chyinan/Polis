@@ -15,7 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-type QQRouter func(context.Context, string) (string, string, error)
+// QQRouter classifies a boss message for the given company.
+type QQRouter func(ctx context.Context, companyID, input string) (string, string, error)
 type qqBinding struct {
 	Company, App, Owner string
 	Sandbox             bool

@@ -117,7 +117,7 @@ func (r *CodexRuntime) Start(ctx context.Context, options SessionStartOptions) (
 	if err := r.Readiness(ctx); err != nil {
 		return nil, err
 	}
-	session, err := r.startNativeProcessSession(options.SessionID, "cmd/polis serve -> RealProviderWorkerAdapter -> CodexRuntime.Start", false, options.TaskID)
+	session, err := r.startNativeProcessSession(options.SessionID, "cmd/polis serve -> RealProviderWorkerAdapter -> CodexRuntime.Start", false, options.TaskID, options.Memory)
 	if err != nil {
 		return nil, err
 	}
@@ -125,10 +125,10 @@ func (r *CodexRuntime) Start(ctx context.Context, options SessionStartOptions) (
 }
 
 func (r *CodexRuntime) startModelCatalogSession(sessionID, launcher string) (*codexSession, error) {
-	return r.startNativeProcessSession(sessionID, launcher, true, "")
+	return r.startNativeProcessSession(sessionID, launcher, true, "", "")
 }
 
-func (r *CodexRuntime) startNativeProcessSession(sessionID, launcher string, modelCatalog bool, taskID string) (*codexSession, error) {
+func (r *CodexRuntime) startNativeProcessSession(sessionID, launcher string, modelCatalog bool, taskID, memory string) (*codexSession, error) {
 	home := filepath.Join(r.config.Root, sessionID, "home")
 	authSnapshotPath := ""
 	if runtime.GOOS == "windows" && r.config.AuthFile != "" {
@@ -141,6 +141,12 @@ func (r *CodexRuntime) startNativeProcessSession(sessionID, launcher string, mod
 	}
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return nil, err
+	}
+	if !modelCatalog {
+		if err := writeSessionMemory(home, memory); err != nil {
+			_ = removeCredentialSnapshot(authSnapshotPath)
+			return nil, err
+		}
 	}
 	args, err := runner.NativeArgsWithTransportPolicy(r.config.Binary, home, r.config.AuthFile, "", runner.NativeTransportPolicyNativeDefault)
 	if err != nil {

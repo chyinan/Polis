@@ -18,6 +18,7 @@ import (
 	"polis/internal/desktop"
 	"polis/internal/kernel"
 	"polis/internal/provider"
+	"polis/internal/webmcp"
 	"polis/internal/workbench"
 	"syscall"
 	"time"
@@ -41,6 +42,13 @@ func run() error {
 	}
 	if os.Args[1] == "serve-worker" {
 		return serveWorkbench()
+	}
+	if os.Args[1] == "web-mcp" {
+		cfg, err := webmcp.ParseArgs(os.Args[2:])
+		if err != nil {
+			return err
+		}
+		return webmcp.Serve(context.Background(), cfg, os.Stdin, os.Stdout)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

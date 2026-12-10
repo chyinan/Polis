@@ -23,7 +23,7 @@ func RouteQQ(ctx context.Context, config CodexRuntimeConfig, input string) (stri
 	config.TransportPolicy = codex.DefaultTransportPolicy()
 	config.Effort = "low"
 	rt := NewCodexRuntime(config)
-	session, err := rt.startNativeProcessSession("liaison", "Polis QQ liaison", false, "qq-liaison")
+	session, err := rt.startNativeProcessSession("liaison", "Polis QQ liaison", false, "qq-liaison", "")
 	if err != nil {
 		os.RemoveAll(dir)
 		return "", "", err

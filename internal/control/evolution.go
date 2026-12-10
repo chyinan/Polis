@@ -134,11 +134,11 @@ func (s *Service) checkEvolutionCandidate(ctx context.Context, repair kernel.Mai
 	case errors.Is(err, maintenance.ErrInsufficientRegressionEvidence):
 		return "insufficient_regression_evidence"
 	case errors.Is(err, maintenance.ErrVerificationCoverage):
-		return "insufficient_verification_coverage"
+		return withReasonDetail("insufficient_verification_coverage", err)
 	case errors.Is(err, maintenance.ErrIneligibleChange):
-		return "ineligible_change"
+		return withReasonDetail("ineligible_change", err)
 	case err != nil:
-		return "evidence_mismatch"
+		return withReasonDetail("evidence_mismatch", err)
 	}
 	err = runMaintenanceTrial(ctx, repair.CompanyID, trial.CaseID, trial.BaseCommit, trial.CandidateCommit)
 	if err == nil {
@@ -149,4 +149,17 @@ func (s *Service) checkEvolutionCandidate(ctx context.Context, repair kernel.Mai
 		return failure.CurrentState
 	}
 	return "trial_failed"
+}
+
+// withReasonDetail keeps the reason code first so the kernel can classify it,
+// and appends a bounded single-line detail (e.g. the offending path).
+func withReasonDetail(code string, err error) string {
+	detail := []rune(strings.Join(strings.Fields(err.Error()), " "))
+	if len(detail) > 300 {
+		detail = append(detail[:300], '…')
+	}
+	if len(detail) == 0 {
+		return code
+	}
+	return code + ": " + string(detail)
 }

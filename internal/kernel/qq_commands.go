@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"log/slog"
 	"polis/internal/organization"
 	"strings"
 	"time"
@@ -133,8 +134,9 @@ func (k *Kernel) routeBoss(ctx context.Context, b qqBinding, id, body string, ro
 		}
 	default:
 		roster, _ := json.Marshal(company.Roster)
-		kind, target, err = router(ctx, "Company: "+company.Name+"\nRoster: "+string(roster)+"\nBoss: "+body)
+		kind, target, err = router(ctx, b.Company, "Company: "+company.Name+"\nRoster: "+string(roster)+"\nBoss: "+body)
 		if err != nil {
+			slog.Warn("QQ liaison routing failed", "company", b.Company, "error", err)
 			response = "联络员模型暂不可用。可使用 @员工姓名 指导内容，或稍后重发。"
 			kind = ""
 		}

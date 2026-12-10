@@ -131,8 +131,8 @@ function Get-BackendHash([string]$path) {
 }
 function Assert-GoChanges([string]$base, [string]$tip) {
     $paths = @(Invoke-RepositoryGit diff --no-renames --name-only $base $tip)
-    if (!$paths.Count -or @($paths | Where-Object { $_ -cnotmatch '^(?:internal|cmd/polis)/.+\.go$' }).Count) {
-        throw 'Maintenance activation supports Go-only backend changes with identical migration, module and desktop files.'
+    if (!$paths.Count -or @($paths | Where-Object { $_ -cnotmatch '^(?:(?:internal|cmd/polis)/.+\.go|db/migrations/[^/]+\.sql|frontend/(?!node_modules/|dist/).+)$' }).Count) {
+        throw 'Maintenance activation supports Go backend and SQL migration changes with identical module and desktop files.'
     }
 }
 function Assert-SelectionBase([string]$selected) {
@@ -254,6 +254,8 @@ $stage = 'database_image'
 $dbImage = Invoke-TrialDocker image inspect --format '{{.Id}}' -- $PostgresImage
 $stage = 'proxy_image'
 $proxyImage = Invoke-TrialDocker image inspect --format '{{.Id}}' -- 'nginx:1.27-alpine'
+$stage = 'frontend_image'
+$nodeImage = Invoke-TrialDocker image inspect --format '{{.Id}}' -- 'polis-maintenance-node:local'
 if ($CheckTrialReady) {
     Write-Output 'POLIS_TRIAL_READY'
     return
@@ -269,6 +271,17 @@ try {
     $stage = 'build'
     Invoke-TrialDocker build --builder default --network none --pull=false --build-arg "BUILDER=$builder" --build-arg "REVISION=$candidate" --file $dockerfile --tag $image $contextPath
     $imageBuilt = $true
+    # Frontend changes must build offline against the operator's installed dependencies.
+    if (@(Invoke-RepositoryGit diff --no-renames --name-only $evidence.baseCommit $candidate -- frontend).Count) {
+        $stage = 'build'
+        $frontendDir = Join-Path $contextPath 'frontend'
+        $frontendArchive = Join-Path $contextPath 'frontend.tar'
+        Invoke-RepositoryGit archive --format=tar "--output=$frontendArchive" "${candidate}:frontend"
+        [IO.Directory]::CreateDirectory($frontendDir) | Out-Null
+        & tar -xf $frontendArchive -C $frontendDir
+        if ($LASTEXITCODE) { throw 'Frontend source extraction failed.' }
+        Invoke-TrialDocker run --rm --pull never --label $label --network none --memory 1536m --cpus 2 --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges --volume "${frontendDir}:/src:ro" --workdir /deps --env HOME=/tmp $nodeImage sh -c 'tar -C /src --exclude=./node_modules -cf - . | tar -xf - && node node_modules/typescript/bin/tsc -b && node node_modules/vite/bin/vite.js build --outDir /tmp/polis-dist --emptyOutDir' | Out-Null
+    }
     $stage = 'approval'
     $current = Get-ApprovedEvidence
     if ($current.baseCommit -cne $evidence.baseCommit -or $current.candidateCommit -cne $candidate) {
@@ -430,6 +443,10 @@ try {
     if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
     $staged = Join-Path $contextPath 'polis.exe'
     if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
+    foreach ($leftover in @('frontend', 'frontend.tar')) {
+        $path = Join-Path $contextPath $leftover
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    }
     if (Test-Path -LiteralPath $contextPath) { Remove-Item -LiteralPath $contextPath }
 }
 if ($AutomaticTrial) {

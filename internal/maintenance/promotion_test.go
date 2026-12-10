@@ -126,7 +126,9 @@ func TestAutomaticBackendScopeRejectsChurnAndUncoveredCode(t *testing.T) {
 		{"internal/sample/sample.go", "// extra comment\npackage sample\n\nfunc Value( )int{\n return 1\n}\n", ErrIneligibleChange},
 		{"internal/sample/add_test.go", "package sample", ErrIneligibleChange},
 		{"internal/other/feature.go", "package other\nfunc Value()int{return 2}", ErrVerificationCoverage},
-		{"db/migrations/change.sql", "SELECT 1", ErrIneligibleChange},
+		{"db/migrations/change.sql", "SELECT 1", nil},
+		{"desktop/src-tauri/src/extra.rs", "fn main() {}\n", nil},
+		{"scripts/extra.ps1", "Write-Host ok\n", nil},
 	} {
 		if err := e.Write(ctx, w.ID, tc.name, tc.source); err != nil {
 			t.Fatal(err)

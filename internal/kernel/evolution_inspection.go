@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"polis/internal/core"
 )
+
+const evolutionResumeMarker = "[auto-resume:passed-candidate]"
 
 // A worker that exits without a submission normally leaves a blocked task.
 // Release that slot only for an autonomous case, and only after every session
@@ -19,14 +22,14 @@ func prepareEvolutionDispatch(ctx context.Context, tx pgx.Tx, s Scope, state Evo
 		return false, nil
 	}
 	var caseID, mission, employee string
-	var blocked bool
+	var blocked, passedCandidate bool
 	err := tx.QueryRow(ctx, `SELECT c.id,c.mission_id,c.employee_id,
-(c.auto_attempt_status='failed' OR EXISTS(SELECT 1 FROM tasks t WHERE t.company_id=c.company_id AND t.mission_id=c.mission_id AND t.state='blocked'))
-AND NOT (c.status IN ('candidate','approved') AND c.passed)
+c.auto_attempt_status='failed' OR EXISTS(SELECT 1 FROM tasks t WHERE t.company_id=c.company_id AND t.mission_id=c.mission_id AND t.state='blocked'),
+c.status='candidate' AND c.passed
 FROM maintenance_cases c JOIN missions m ON m.company_id=c.company_id AND m.id=c.mission_id
 WHERE c.company_id=$1 AND c.is_evolution AND m.state='active' AND c.auto_attempt_status<>'claimed'
 AND NOT EXISTS (SELECT 1 FROM worker_sessions w JOIN tasks t ON t.company_id=w.company_id AND t.id=w.task_id
- WHERE t.company_id=c.company_id AND t.mission_id=c.mission_id AND w.state<>'stopped')`, s.company).Scan(&caseID, &mission, &employee, &blocked)
+ WHERE t.company_id=c.company_id AND t.mission_id=c.mission_id AND w.state<>'stopped')`, s.company).Scan(&caseID, &mission, &employee, &blocked, &passedCandidate)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, err
 	}
@@ -36,6 +39,18 @@ AND NOT EXISTS (SELECT 1 FROM worker_sessions w JOIN tasks t ON t.company_id=w.c
 	}
 	if ready && !blocked {
 		return true, nil
+	}
+	// A candidate that already passed verification must not be discarded just
+	// because a review worker blocked. Re-dispatch the blocked tasks once.
+	if ready && blocked && passedCandidate && caseID != "" {
+		tag, err := tx.Exec(ctx, `UPDATE tasks SET state='ready',flow_note=flow_note||chr(10)||$3
+WHERE company_id=$1 AND mission_id=$2 AND state='blocked' AND position($3 in flow_note)=0`, s.company, mission, evolutionResumeMarker)
+		if err != nil {
+			return false, err
+		}
+		if tag.RowsAffected() > 0 {
+			return true, appendEvent(ctx, tx, s, "maintenance.evolution.resume", Receipt{ID: caseID, Status: "passed_candidate_resumed"})
+		}
 	}
 	reason := "manager_unavailable"
 	summary := reason
@@ -82,7 +97,7 @@ OR EXISTS(SELECT 1 FROM maintenance_cases WHERE company_id=$1 AND auto_attempt_s
 	}
 	rows, err := tx.Query(ctx, `SELECT left(title,80),status,COALESCE(NULLIF(trial_status,''),status),
  COALESCE(NULLIF(trial_reason,''),auto_attempt_reason),inspection_summary
- FROM maintenance_cases WHERE company_id=$1 AND is_evolution ORDER BY updated_at DESC,id LIMIT 8`, s.company)
+ FROM maintenance_cases WHERE company_id=$1 AND is_evolution ORDER BY updated_at DESC,id LIMIT 15`, s.company)
 	if err != nil {
 		return "", err
 	}
@@ -103,9 +118,22 @@ OR EXISTS(SELECT 1 FROM maintenance_cases WHERE company_id=$1 AND auto_attempt_s
 		return "", err
 	}
 	previous := strings.Join(recent, "\n")
+	guidance, guidanceIDs, err := evolutionGuidance(ctx, tx, s.company)
+	if err != nil {
+		return "", err
+	}
+	description := ""
+	if guidance != "" {
+		description = "老板指导（最高优先级，必须逐条落实，不得只回复确认）：\n" + guidance + "\n"
+	}
+	description += evolutionInspectionBrief(previous)
+	if len(guidanceIDs) > 0 {
+		// Promotion marks exactly these instructions applied.
+		description += "\n" + guidanceMarker + strings.Join(guidanceIDs, ",")
+	}
 	id := newID()
 	_, err = tx.Exec(ctx, `INSERT INTO maintenance_cases(company_id,id,title,description,category,is_evolution)
-VALUES($1,$2,$3,$4,'evolution',true)`, s.company, id, fmt.Sprintf("自主分析 #%d", count+1), evolutionInspectionBrief(previous))
+VALUES($1,$2,$3,$4,'evolution',true)`, s.company, id, fmt.Sprintf("自主分析 #%d", count+1), description)
 	return id, err
 }
 
@@ -125,6 +153,60 @@ func evolutionInspectionBrief(previous string) string {
 		description += "\n近期检查记录\n" + previous
 	}
 	return description
+}
+
+const guidanceMarker = "本轮指导编号："
+
+// evolutionGuidance returns the company's pending operator instructions
+// so that the boss's direction shapes topic selection, not only execution.
+func evolutionGuidance(ctx context.Context, tx pgx.Tx, company string) (string, []string, error) {
+	rows, err := tx.Query(ctx, `SELECT id,content FROM operator_instructions WHERE company_id=$1 AND state='pending'
+ORDER BY created_at DESC,id DESC LIMIT 5`, company)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rows.Close()
+	var notes, ids []string
+	for rows.Next() {
+		var id, content string
+		if err := rows.Scan(&id, &content); err != nil {
+			return "", nil, err
+		}
+		if text := []rune(strings.TrimSpace(content)); len(text) > 0 {
+			if len(text) > 1200 {
+				text = text[:1200]
+			}
+			notes = append(notes, "- "+string(text))
+			ids = append(ids, id)
+		}
+	}
+	return strings.Join(notes, "\n"), ids, rows.Err()
+}
+
+// applyEvolutionGuidance marks the instructions recorded in a promoted case.
+func applyEvolutionGuidance(ctx context.Context, tx pgx.Tx, company, caseID string) error {
+	var description string
+	if err := tx.QueryRow(ctx, `SELECT description FROM maintenance_cases WHERE company_id=$1 AND id=$2`, company, caseID).Scan(&description); err != nil {
+		return err
+	}
+	_, list, ok := strings.Cut(description, guidanceMarker)
+	if !ok {
+		return nil
+	}
+	list, _, _ = strings.Cut(list, "\n")
+	var ids []string
+	for _, id := range strings.Split(list, ",") {
+		// Instruction IDs come from newID: exactly 32 lowercase hex digits.
+		if id = strings.TrimSpace(id); len(id) == 32 && strings.Trim(id, "0123456789abcdef") == "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE operator_instructions SET state='applied',applied_at=now()
+WHERE company_id=$1 AND state='pending' AND id=ANY($2)`, company, ids)
+	return err
 }
 
 // evolutionCloseAllowed reports whether a failed close may discard the case.
@@ -160,7 +242,31 @@ func closeEvolutionWork(ctx context.Context, tx pgx.Tx, s Scope, caseID, mission
 	if _, err = tx.Exec(ctx, `UPDATE tasks SET state=$3 WHERE company_id=$1 AND mission_id=$2 AND state NOT IN ('completed','cancelled')`, s.company, mission, taskState); err != nil {
 		return err
 	}
+	rememberEvolutionOutcome(ctx, tx, s.company, caseID, status, summary)
 	return appendEvent(ctx, tx, s, event, Receipt{ID: mission, Status: missionState})
+}
+
+// rememberEvolutionOutcome appends the round result to the assigned employee's
+// MEMORY.md so the next round knows how the previous one ended. It is best
+// effort: a memory failure never changes the outcome of the round.
+func rememberEvolutionOutcome(ctx context.Context, tx pgx.Tx, company, caseID, status, summary string) {
+	store := NewEmployeeMemoryStoreFromBlobRoot(os.Getenv("POLIS_BLOB_ROOT"))
+	if store == nil {
+		return
+	}
+	var title, employee string
+	if err := tx.QueryRow(ctx, `SELECT left(title,80),COALESCE(employee_id,'') FROM maintenance_cases WHERE company_id=$1 AND id=$2`, company, caseID).Scan(&title, &employee); err != nil || employee == "" {
+		return
+	}
+	_ = store.AppendAuto(company, employee, evolutionMemoryEntry(title, status, summary))
+}
+
+func evolutionMemoryEntry(title, status, summary string) string {
+	reason := []rune(strings.Join(strings.Fields(summary), " "))
+	if len(reason) > 300 {
+		reason = append(reason[:300], '…')
+	}
+	return title + " · " + status + " · " + string(reason)
 }
 
 // Only a proactive inspection can conclude without a patch. Explicit requests

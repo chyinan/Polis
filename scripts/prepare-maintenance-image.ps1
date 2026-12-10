@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Image = 'polis-maintenance-go:local',
+    [string]$NodeImage = 'polis-maintenance-node:local',
     [string]$GoImage,
     [string]$ToolchainArchive
 )
@@ -64,6 +65,16 @@ ENV GOPROXY=off GOSUMDB=off GOCACHE=/tmp/go-build
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the maintenance image. Check Docker Desktop Linux containers and access to the Go module proxy.' }
     & docker image inspect --format '{{.Id}}' $Image
     if ($LASTEXITCODE -ne 0) { throw 'Docker did not return the built image ID.' }
+    # Linux frontend dependencies for offline trial builds. Windows node_modules lack Linux native modules.
+    $nodeContext = Join-Path $context 'node'
+    [void][IO.Directory]::CreateDirectory($nodeContext)
+    Copy-Item -LiteralPath (Join-Path $repo 'frontend/package.json'), (Join-Path $repo 'frontend/package-lock.json') -Destination $nodeContext
+    $nodeRecipe = "FROM node:24-alpine`nWORKDIR /deps`nCOPY package.json package-lock.json ./`nRUN npm ci --no-audit --no-fund --ignore-scripts && chmod -R a+rX /deps`n"
+    [IO.File]::WriteAllText((Join-Path $nodeContext 'Dockerfile'), $nodeRecipe, [Text.UTF8Encoding]::new($false))
+    & docker build --tag $NodeImage $nodeContext
+    if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the frontend dependency image. Check access to the npm registry.' }
+    & docker image inspect --format '{{.Id}}' $NodeImage
+    if ($LASTEXITCODE -ne 0) { throw 'Docker did not return the frontend image ID.' }
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')
     if ((Split-Path $context -Parent) -eq $tempRoot -and (Split-Path $context -Leaf) -match '^polis-maintenance-image-[0-9a-f]{32}$') {

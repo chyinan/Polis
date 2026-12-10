@@ -78,6 +78,9 @@ type SessionStartOptions struct {
 	MissionID   string
 	TaskID      string
 	ToolSurface ToolSurface
+	// Memory is the employee's rendered long-term memory. When non-empty it is
+	// written to the session home as AGENTS.md before the runtime starts.
+	Memory string
 }
 
 type ThreadStartOptions struct {

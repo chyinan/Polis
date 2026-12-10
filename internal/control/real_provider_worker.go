@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -26,6 +27,8 @@ type RealProviderWorkerAdapter struct {
 	mu         sync.Mutex
 	workers    map[string]*providerWorker
 	dispatchMu sync.Mutex
+	// memory holds each employee's long-term MEMORY.md; nil disables it.
+	memory *kernel.EmployeeMemoryStore
 }
 
 type providerWorker struct {
@@ -47,7 +50,7 @@ func NewRealProviderWorkerAdapter(runtime *kernel.Kernel, providerRuntime provid
 	if runtime == nil || providerRuntime == nil {
 		return nil, errors.New("real provider worker adapter dependencies are incomplete")
 	}
-	return &RealProviderWorkerAdapter{runtime: providerRuntime, kernel: runtime, workers: make(map[string]*providerWorker)}, nil
+	return &RealProviderWorkerAdapter{runtime: providerRuntime, kernel: runtime, workers: make(map[string]*providerWorker), memory: kernel.NewEmployeeMemoryStoreFromBlobRoot(os.Getenv("POLIS_BLOB_ROOT"))}, nil
 }
 
 // The desktop keeps the default transport until the company saves a local provider.
@@ -329,7 +332,12 @@ func (a *RealProviderWorkerAdapter) startBusinessWorker(ctx context.Context, com
 	if err = a.recordLifecycle(binding, "reservation_bound", "", 0, false, false); err != nil {
 		return nil, failStart(fmt.Errorf("provider reservation lifecycle persistence failed: %w", err), nil)
 	}
-	session, err := runtime.Start(ctx, provider.SessionStartOptions{SessionID: binding.SessionID(), Model: profile.Model, Effort: profile.Effort, Profile: profile.Profile, MissionID: missionID, TaskID: task.ID, ToolSurface: runtime.ToolSurface()})
+	// Missing or unreadable memory must not block the worker; it starts without it.
+	memory, memoryErr := a.memory.Read(companyID, binding.EmployeeID())
+	if memoryErr != nil {
+		memory = ""
+	}
+	session, err := runtime.Start(ctx, provider.SessionStartOptions{SessionID: binding.SessionID(), Model: profile.Model, Effort: profile.Effort, Profile: profile.Profile, MissionID: missionID, TaskID: task.ID, ToolSurface: runtime.ToolSurface(), Memory: memory})
 	if err != nil {
 		_ = a.recordLifecycleFailure(binding, lifecycleFailureCategory(err, "process_handle_lost"), "provider process was not attached")
 		return nil, failStart(err, nil)
@@ -433,6 +441,12 @@ func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker 
 		outcome, detail = classifyTurnFailure(turn, turnErr, ctx.Err())
 		for k, v := range detail {
 			usage[k] = v
+		}
+		if ctx.Err() == nil && turn.Outcome != "" {
+			// The provider answered but stopped early (max_tokens, refusal, ...).
+			// Keep its real stop reason instead of reporting a transport failure;
+			// the classified failure_kind stays in usage.
+			state, outcome = "failed", turn.Outcome
 		}
 	} else if turn.State == "completed" {
 		state, outcome = "completed", turn.Outcome

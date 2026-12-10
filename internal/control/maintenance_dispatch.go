@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -21,8 +22,23 @@ func (s *Service) RunMaintenanceDispatcher(ctx context.Context) {
 	if workers, ok := s.worker.(*RealProviderWorkerAdapter); ok {
 		if workers.localCodex != nil {
 			reporting.Go(func() {
-				s.runtime.RunQQLiaisons(ctx, func(ctx context.Context, input string) (string, string, error) {
-					return provider.RouteQQ(ctx, *workers.localCodex, input)
+				s.runtime.RunQQLiaisons(ctx, func(ctx context.Context, companyID, input string) (string, string, error) {
+					// Use the company's saved model, as employees do through runtimeForCompany.
+					config := *workers.localCodex
+					company, err := s.runtime.CompanyDetails(ctx, companyID)
+					if err != nil {
+						return "", "", err
+					}
+					if company.RuntimeConfigured {
+						if company.Provider != "codex" {
+							return "", "", fmt.Errorf("QQ liaison requires the codex provider; company uses %q", company.Provider)
+						}
+						config.Model = company.Model
+					}
+					if config.Model == "" {
+						return "", "", errors.New("QQ liaison model is not configured; save a Codex model in company runtime settings")
+					}
+					return provider.RouteQQ(ctx, config, input)
 				})
 			})
 		}

@@ -3,6 +3,7 @@ package kernel
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -170,10 +171,13 @@ func (k *Kernel) FinishEvolutionTrial(ctx context.Context, companyID, caseID, ca
 		return EvolutionState{}, core.Malformed
 	}
 	status := "failed"
+	// reason may be "code: detail"; classification and cooldown use the code,
+	// trial_reason keeps the full text so the operator sees the cause.
+	code, _, _ := strings.Cut(reason, ":")
 	if passed {
-		status, reason = "promoted", "promoted"
+		status, reason, code = "promoted", "promoted", "promoted"
 	} else {
-		switch reason {
+		switch code {
 		case "trial_setup_unavailable", "verifier_unavailable", "repository_unavailable", "trial_database_failed", "trial_cleanup_failed", "trial_timeout", "trial_proxy_failed", "trial_source_failed", "paused":
 			// Infrastructure outages leave this same approved SHA at the head of
 			// the queue. The persisted cooldown also applies after a restart.
@@ -182,7 +186,7 @@ func (k *Kernel) FinishEvolutionTrial(ctx context.Context, companyID, caseID, ca
 			"ineligible_change", "insufficient_regression_evidence", "insufficient_verification_coverage", "evidence_mismatch",
 			"trial_workload_failed", "trial_approval_failed", "stale_base":
 		default:
-			reason = "trial_failed"
+			reason, code = "trial_failed", "trial_failed"
 		}
 	}
 	_, err := k.TXWrite(ctx, Scope{companyID}, nil, "trial-"+leaseID, "maintenance.trial."+status, []string{caseID, candidateCommit, reason}, func(tx pgx.Tx) (Receipt, error) {
@@ -201,8 +205,15 @@ AND co.evolution_base_commit=c.base_commit AND c.trial_lease_id=$4 AND c.trial_i
 			if _, err = tx.Exec(ctx, "UPDATE companies SET evolution_base_commit=$2,evolution_base_case_id=$3 WHERE id=$1", companyID, candidateCommit, caseID); err != nil {
 				return Receipt{}, err
 			}
+			if err = applyEvolutionGuidance(ctx, tx, companyID, caseID); err != nil {
+				return Receipt{}, err
+			}
 		}
-		if err = evolutionCooldown(ctx, tx, companyID, reason); err != nil {
+		// Infrastructure retries say nothing about the employee's work.
+		if status != "retry" {
+			rememberEvolutionOutcome(ctx, tx, companyID, caseID, "trial_"+status, reason+" "+candidateCommit)
+		}
+		if err = evolutionCooldown(ctx, tx, companyID, code); err != nil {
 			return Receipt{}, err
 		}
 		return Receipt{ID: caseID, Status: status}, nil

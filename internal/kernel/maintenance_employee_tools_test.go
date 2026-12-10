@@ -46,6 +46,9 @@ func TestAutonomousReviewRequiresAllPatchPages(t *testing.T) {
 	_, err = k.pool.Exec(ctx, `UPDATE maintenance_cases SET status='candidate',is_evolution=true,revision=1,passed=true,candidate_commit=$3,diff=$4,test_evidence='validated' WHERE company_id=$1 AND id=$2`, s.company, c.ID, commit, strings.Repeat("+", evidencePageBytes+1))
 	must(t, err)
 	must(t, k.enqueueManagerReview(ctx, s, parent))
+	// Manager approval requires completed specialist approvals.
+	_, err = k.pool.Exec(ctx, `UPDATE tasks SET state='completed',plan=jsonb_build_object('decision','approve') WHERE company_id=$1 AND flow_parent=$2 AND flow_generation=$3 AND flow_phase IN ('impact','acceptance')`, s.company, parent.ID, parent.Generation)
+	must(t, err)
 	var id string
 	must(t, k.pool.QueryRow(ctx, "SELECT id FROM tasks WHERE company_id=$1 AND flow_parent=$2 AND flow_phase='review'", s.company, parent.ID).Scan(&id))
 	review, err := k.taskByID(ctx, s, id)

@@ -23,7 +23,8 @@ import (
 )
 
 // The installed controller owns selection. Child versions never run migrations.
-const incorporated = "eab35762a27e4a59a8811e78bd47690c73c9e7c7"
+// Last evolution commit merged back into the local sources.
+const incorporated = "4a1c2aa986d0bf1e41cb241a759155e56d95c636"
 
 var revisionID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -326,7 +327,9 @@ func (g *groupHost) build(ctx context.Context, head, stock string) (groupVersion
 		if _, err = g.git(ctx, "merge-base", "--is-ancestor", incorporated, head); err != nil {
 			return v, errors.New("unknown group source lineage")
 		}
-		tree, err := g.git(ctx, "merge-tree", "--write-tree", "--merge-base="+incorporated, stock, head)
+		// Source snapshots are captured with the operator's CRLF checkout while
+		// promoted candidates use LF; line endings alone must not block a release.
+		tree, err := g.git(ctx, "merge-tree", "--write-tree", "-X", "ignore-cr-at-eol", "--merge-base="+incorporated, stock, head)
 		if err != nil || !revisionID.MatchString(tree) {
 			return v, errors.New("release integration conflict")
 		}

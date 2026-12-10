@@ -283,6 +283,7 @@ type toolCallTarget struct {
 	command          string
 	args             []string
 	endpoint         string
+	network          string
 }
 
 func (k *Kernel) findToolCallReceipt(ctx context.Context, companyID, employeeID, handle, idempotencyKey string) (MCPToolCallReceipt, bool, error) {
@@ -346,8 +347,8 @@ func (k *Kernel) evaluateToolCallGate(ctx context.Context, req ToolCallRequest) 
 		var def toolCatalogSource
 		var command, endpoint *string
 		var argsRaw []byte
-		var transport string
-		err = tx.QueryRow(ctx, `SELECT id,name,status,transport,endpoint,command,args,descriptor_digest,qualification FROM mcp_server_definitions WHERE company_id=$1 AND id=$2`, req.CompanyID, serverID).Scan(&def.ID, &def.Name, &def.Status, &transport, &endpoint, &command, &argsRaw, &def.DescriptorDigest, &def.Qualification)
+		var transport, network string
+		err = tx.QueryRow(ctx, `SELECT id,name,status,transport,endpoint,command,args,descriptor_digest,qualification,network FROM mcp_server_definitions WHERE company_id=$1 AND id=$2`, req.CompanyID, serverID).Scan(&def.ID, &def.Name, &def.Status, &transport, &endpoint, &command, &argsRaw, &def.DescriptorDigest, &def.Qualification, &network)
 		if errors.Is(err, pgx.ErrNoRows) {
 			gateInput.Definition = nil
 		} else if err != nil {
@@ -356,6 +357,7 @@ func (k *Kernel) evaluateToolCallGate(ctx context.Context, req ToolCallRequest) 
 			gateInput.Definition = &def
 			target.definitionID = def.ID
 			target.transport = transport
+			target.network = network
 			if transport == "stdio" && command != nil {
 				target.command = *command
 				if len(argsRaw) > 0 {
@@ -494,8 +496,12 @@ func (k *Kernel) insertExecutedToolCallReceipt(ctx context.Context, req ToolCall
 	var errorJSON json.RawMessage
 	resultDigest := ""
 	processObserved, _ := json.Marshal(map[string]any{"started": true, "transport": transport, "stderrSummary": callResult.StderrSummary, "toolsCalled": callResult.ToolsCalled})
-	localOnly := transport == "stdio"
-	egressObserved, _ := json.Marshal(map[string]any{"external": !localOnly, "transport": transport, "localOnly": localOnly})
+	localOnly := transport == "stdio" && target.network != "external"
+	egress := map[string]any{"external": !localOnly, "transport": transport, "localOnly": localOnly}
+	if target.network == "external" {
+		egress["declared"] = "external"
+	}
+	egressObserved, _ := json.Marshal(egress)
 	if callErr != nil {
 		if errors.Is(callErr, context.DeadlineExceeded) {
 			outcome = "timeout"

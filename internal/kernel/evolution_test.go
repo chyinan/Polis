@@ -219,6 +219,11 @@ diff='+the same code',revision=revision+1,passed=true,test_evidence='validated' 
 				must(t, k.pool.QueryRow(ctx, `SELECT id FROM tasks WHERE company_id=$1 AND flow_parent=$2 AND flow_generation=$3 AND flow_phase='review'`, s.company, task.ID, task.Generation).Scan(&reviewID))
 				review, err := k.taskByID(ctx, s, reviewID)
 				must(t, err)
+				if action == "approve" {
+					// Manager approval requires completed specialist approvals.
+					_, err = k.pool.Exec(ctx, `UPDATE tasks SET state='completed',plan=jsonb_build_object('decision','approve') WHERE company_id=$1 AND flow_parent=$2 AND flow_generation=$3 AND flow_phase IN ('impact','acceptance')`, s.company, task.ID, task.Generation)
+					must(t, err)
+				}
 				tx, err := k.pool.Begin(ctx)
 				must(t, err)
 				defer tx.Rollback(ctx)

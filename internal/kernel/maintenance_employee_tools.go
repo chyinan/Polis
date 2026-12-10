@@ -6,18 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"polis/internal/core"
 	"polis/internal/maintenance"
-	"polis/internal/runner"
-)
-
-const (
-	repositoryExecTimeout   = 30 * time.Second
-	repositoryExecMaxOutput = 64 << 10
 )
 
 type MaintenanceEmployeeTools struct {
@@ -28,7 +22,7 @@ type MaintenanceEmployeeTools struct {
 
 func isMaintenanceTool(name string) bool {
 	switch name {
-	case "repository_list", "repository_read", "repository_search", "repository_write", "repository_edit", "repository_remove", "repository_diff", "repository_verify", "repository_exec", "repository_evidence", "evolution_no_change":
+	case "repository_list", "repository_read", "repository_search", "repository_write", "repository_edit", "repository_remove", "repository_diff", "repository_verify", "repository_evidence", "repository_exec", "evolution_no_change", "memory_update":
 		return true
 	}
 	return false
@@ -51,6 +45,21 @@ func decodeRepositoryArguments(raw []byte, args any) error {
 }
 
 func (t EmployeeTools) callMaintenanceTool(ctx context.Context, name, key string, raw []byte) (ToolResult, error) {
+	if name == "memory_update" {
+		var args struct{ Entry string }
+		if err := decodeRepositoryArguments(raw, &args); err != nil {
+			return ToolResult{}, err
+		}
+		// The owner comes from the session binding, never from the payload.
+		store := NewEmployeeMemoryStoreFromBlobRoot(os.Getenv("POLIS_BLOB_ROOT"))
+		if err := store.AppendNote(t.Binding.scope.company, t.Binding.EmployeeID(), args.Entry); err != nil {
+			if errors.Is(err, ErrMemoryEntry) || errors.Is(err, ErrInvalidMemoryID) {
+				return ToolResult{}, core.Malformed
+			}
+			return ToolResult{}, err
+		}
+		return ToolResult{Data: map[string]string{"status": "remembered"}}, nil
+	}
 	if name == "evolution_no_change" {
 		var args struct{ Summary string }
 		if err := decodeRepositoryArguments(raw, &args); err != nil {
@@ -197,26 +206,19 @@ func (t EmployeeTools) callMaintenanceTool(ctx context.Context, name, key string
 		}
 		err = engine.Edit(ctx, id, *args.Path, *args.Before, *args.After)
 	case "repository_exec":
-		var args struct{ Argv []string }
+		var args struct{ Command []string }
 		if err := decodeRepositoryArguments(raw, &args); err != nil {
 			return ToolResult{}, err
 		}
-		if args.Argv == nil {
+		if maintenance.ValidateExecCommand(args.Command) != nil {
 			return ToolResult{}, core.Malformed
 		}
-		// A refused command is a structured result and never starts a process.
-		command, policyErr := runner.DefaultCommandPolicy().Command(args.Argv)
-		if policyErr != nil {
-			return ToolResult{Error: "COMMAND_NOT_ALLOWED", Detail: policyErr.Error()}, nil
+		result, execErr := engine.Exec(ctx, id, args.Command)
+		if execErr == nil {
+			result.Output = maintenanceLogExcerpt(result.Output)
+			data = result
 		}
-		var execResult runner.ExecResult
-		err = engine.WithTree(ctx, id, func(tree string) error {
-			var runErr error
-			execResult, runErr = runner.RunInDir(ctx, tree, command, repositoryExecTimeout, repositoryExecMaxOutput)
-			return runErr
-		})
-		execResult.Output = maintenanceLogExcerpt(execResult.Output)
-		data = execResult
+		err = execErr
 	case "repository_verify":
 		if err := decodeRepositoryArguments(raw, &struct{}{}); err != nil {
 			return ToolResult{}, err
@@ -232,8 +234,8 @@ func (t EmployeeTools) callMaintenanceTool(ctx context.Context, name, key string
 			result.Diff = ""
 			verifyErr = errors.New("the patch exceeds 512 KiB; narrow the change before submitting it for review")
 		}
-		if verifyErr == nil && result.Passed && c.IsEvolution && c.Category != "request" && !result.AutonomousEvidence() {
-			verifyErr = errors.New("add a regression test that executes and fails on the baseline and passes on the candidate, or new named tests for a new capability that pass on the candidate while the full baseline suite passes, then verify again")
+		if verifyErr == nil && result.Passed && c.IsEvolution && c.Category != "request" && !result.HasRegressionEvidence() {
+			verifyErr = errors.New("add a new _test.go file whose tests fail (or do not build) on the baseline and pass on the candidate, or repair a failing baseline test, then verify again")
 		}
 		result.Baseline.Output = maintenanceLogExcerpt(result.Baseline.Output)
 		result.Candidate.Output = maintenanceLogExcerpt(result.Candidate.Output)
