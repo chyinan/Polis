@@ -63,7 +63,7 @@ func ProductEmployeeTools() []any {
 // from) and is added by ProductEmployeeToolsWithDelegation().
 func ProductDelegateTool() []any {
 	return productTools([]peerToolDefinition{
-		{"task_delegate", "Delegate one sub-goal of your current task to an active, non-standby teammate in this mission. The teammate receives a new assigned task and a peer notification. A task generation can have one delegation at a time. Returns the new task ID.", map[string]any{"goal": map[string]any{"type": "string"}, "recipient": map[string]any{"type": "string"}}},
+		{"task_delegate", "Delegate one sub-goal of your current task to an active, non-standby teammate in this mission. The teammate receives a new assigned task and a peer notification. You can delegate in parallel to several different teammates, up to 4 open delegations per task generation and at most one per teammate. Returns the new task ID.", map[string]any{"goal": map[string]any{"type": "string"}, "recipient": map[string]any{"type": "string"}}},
 	})
 }
 

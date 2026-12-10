@@ -54,12 +54,25 @@ func (k *Kernel) delegateTask(ctx context.Context, tx pgx.Tx, b Binding, recipie
 	if err = rows.Err(); err != nil {
 		return Receipt{}, err
 	}
-	// Count every row the unique index would see, whatever its state.
-	var children int
-	if err = tx.QueryRow(ctx, "SELECT count(*) FROM tasks WHERE company_id=$1 AND flow_parent=$2 AND flow_generation=$3 AND flow_phase='assigned'", s.company, parent.ID, parent.Generation).Scan(&children); err != nil {
+	// List every row the unique index would see, whatever its state.
+	ownerRows, err := tx.Query(ctx, "SELECT owner FROM tasks WHERE company_id=$1 AND flow_parent=$2 AND flow_generation=$3 AND flow_phase='assigned' ORDER BY id", s.company, parent.ID, parent.Generation)
+	if err != nil {
 		return Receipt{}, err
 	}
-	target, err := resolveDelegation(candidates, b.employee, recipient, goal, children)
+	var existingOwners []string
+	for ownerRows.Next() {
+		var owner string
+		if err = ownerRows.Scan(&owner); err != nil {
+			ownerRows.Close()
+			return Receipt{}, err
+		}
+		existingOwners = append(existingOwners, owner)
+	}
+	ownerRows.Close()
+	if err = ownerRows.Err(); err != nil {
+		return Receipt{}, err
+	}
+	target, err := resolveParallelDelegation(candidates, b.employee, recipient, goal, len(existingOwners), existingOwners)
 	if err != nil {
 		return Receipt{}, err
 	}

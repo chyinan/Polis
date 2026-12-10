@@ -10,10 +10,11 @@ import (
 	"polis/internal/taskvalidation"
 )
 
-// delegateChildLimit bounds the open delegations of one task generation. The
-// employee_handoff_once unique index admits a single 'assigned' child per
-// (parent, generation), so a larger limit would silently drop work.
-const delegateChildLimit = 1
+// delegateChildLimit bounds the open delegations of one task generation: at
+// most 4 parallel children, one per teammate. The employee_delegation_once
+// unique index (migration 00029) enforces one 'assigned' child per
+// (parent, generation, owner), so the per-teammate rule cannot be bypassed.
+const delegateChildLimit = 4
 
 // delegateCandidate is one employee a task could be delegated to.
 type delegateCandidate struct {
@@ -22,8 +23,17 @@ type delegateCandidate struct {
 }
 
 // resolveDelegation validates a delegation request and selects the recipient.
-// Order: malformed input, unreachable recipient, then the child limit.
+// Order: malformed input, unreachable recipient, duplicate recipient, then the
+// child limit. It does not know who already holds a child; use
+// resolveParallelDelegation when the existing owners are available.
 func resolveDelegation(candidates []delegateCandidate, sender, recipient, goal string, existingChildren int) (delegateCandidate, error) {
+	return resolveParallelDelegation(candidates, sender, recipient, goal, existingChildren, nil)
+}
+
+// resolveParallelDelegation is resolveDelegation plus the duplicate-recipient
+// rule: existingOwners lists the teammates that already hold an assigned child
+// of this task generation, and each teammate may hold at most one.
+func resolveParallelDelegation(candidates []delegateCandidate, sender, recipient, goal string, existingChildren int, existingOwners []string) (delegateCandidate, error) {
 	if strings.TrimSpace(goal) == "" || len(goal) > core.MaxContent {
 		return delegateCandidate{}, core.Malformed
 	}
@@ -40,6 +50,11 @@ func resolveDelegation(candidates []delegateCandidate, sender, recipient, goal s
 	}
 	if !found || !target.Enabled || target.Standby {
 		return delegateCandidate{}, core.OutOfScope
+	}
+	for _, owner := range existingOwners {
+		if owner == recipient {
+			return delegateCandidate{}, core.Conflict
+		}
 	}
 	if existingChildren >= delegateChildLimit {
 		return delegateCandidate{}, core.Conflict
