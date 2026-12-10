@@ -38,11 +38,27 @@ AND NOT EXISTS (SELECT 1 FROM worker_sessions w JOIN tasks t ON t.company_id=w.c
 		return true, nil
 	}
 	reason := "manager_unavailable"
+	summary := reason
 	if blocked {
 		reason = "worker_blocked"
+		summary = reason
+		if ready && caseID != "" {
+			// A single runtime interruption must not void the whole round:
+			// release the blocked tasks while they are within the retry limit.
+			retried, most, rerr := releaseBlockedEvolutionTasks(ctx, tx, s, mission)
+			if rerr != nil {
+				return false, rerr
+			}
+			if retried {
+				return true, appendEvent(ctx, tx, s, "maintenance.evolution.retry_blocked", Receipt{ID: caseID, Status: "retry"})
+			}
+			if most > evolutionBlockedRetryLimit {
+				summary = evolutionBlockedSummary(most, evolutionBlockedRetryLimit)
+			}
+		}
 	}
 	if caseID != "" {
-		if err = closeEvolutionWork(ctx, tx, s, caseID, mission, "failed", reason); err != nil {
+		if err = closeEvolutionWork(ctx, tx, s, caseID, mission, "failed", summary); err != nil {
 			return false, err
 		}
 	}
