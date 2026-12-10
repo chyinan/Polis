@@ -18,8 +18,37 @@ import (
 var (
 	ErrInsufficientRegressionEvidence = errors.New("an autonomous change must make a named failing baseline test pass on the candidate, or add new named tests that pass on the candidate while the full baseline suite passes")
 	ErrVerificationCoverage           = errors.New("package outside the configured Go checks")
-	ErrIneligibleChange               = errors.New("change is ineligible for automatic backend activation")
+	ErrIneligibleChange               = errors.New("改动超出自动试跑范围")
 )
+
+// changeKind 把改动路径归类，便于在拒绝原因里用中文说明规则。
+func changeKind(name string) string {
+	switch {
+	case strings.HasSuffix(name, ".go") && (strings.HasPrefix(name, "internal/") || strings.HasPrefix(name, "cmd/polis/")):
+		return "go_backend"
+	case strings.HasPrefix(name, "desktop/"):
+		return "desktop"
+	case strings.HasPrefix(name, "frontend/"):
+		return "frontend"
+	case strings.HasPrefix(name, "db/migrations/"):
+		return "migration"
+	}
+	return "other"
+}
+
+// ineligiblePathReason 返回面向操作员的中文原因，写明具体文件与规则。
+func ineligiblePathReason(name string) error {
+	var why string
+	switch changeKind(name) {
+	case "frontend":
+		why = "属于前端文件，需要单独的前端构建与激活流程"
+	case "migration":
+		why = "属于数据库迁移，不在自动晋升白名单"
+	default:
+		why = "不在自动晋升白名单"
+	}
+	return fmt.Errorf("%w：%s %s（允许 internal/、cmd/polis/ 下的 .go 及随附的 desktop/ 文件）", ErrIneligibleChange, name, why)
+}
 
 // CheckPromotion evaluates the kernel's stored verification receipt against
 // Git objects. The caller supplies the recorded case origin, checks the active
@@ -136,13 +165,28 @@ func (e Engine) checkBackendChanges(ctx context.Context, c Candidate, patterns [
 		return errors.New("invalid or oversized changed-path inventory")
 	}
 	declarations := make(map[string]int)
+	var desktopFiles []string
 	for i := 0; i < len(rows); i += 2 {
 		name := rows[i+1]
 		if _, err := workspacePath(name, false); err != nil {
 			return err
 		}
-		if (!strings.HasPrefix(name, "internal/") && !strings.HasPrefix(name, "cmd/polis/")) || !strings.HasSuffix(name, ".go") {
-			return fmt.Errorf("%w: expected Go backend source: %s", ErrIneligibleChange, name)
+		if changeKind(name) == "desktop" {
+			// 桌面外壳文件只能随 Go 后端实质改动一起提交，不参与声明比较。
+			fields := strings.Fields(strings.TrimPrefix(rows[i], ":"))
+			if len(fields) != 5 || (fields[4] != "A" && fields[4] != "M" && fields[4] != "D") {
+				return fmt.Errorf("unsupported source change: %s", name)
+			}
+			for j := range 2 {
+				if fields[j] != "000000" && fields[j] != "100644" && fields[j] != "100755" {
+					return fmt.Errorf("%w：%s 不是普通文件（不允许符号链接或子模块）", ErrIneligibleChange, name)
+				}
+			}
+			desktopFiles = append(desktopFiles, name)
+			continue
+		}
+		if changeKind(name) != "go_backend" {
+			return ineligiblePathReason(name)
 		}
 		for _, part := range strings.Split(name, "/") {
 			if part == "testdata" || part == "vendor" || strings.HasPrefix(part, ".") || strings.HasPrefix(part, "_") {
@@ -197,12 +241,15 @@ func (e Engine) checkBackendChanges(ctx context.Context, c Candidate, patterns [
 			continue
 		}
 		if strings.HasPrefix(code, "internal/kernel\x00func openKernel(") {
-			return fmt.Errorf("%w: kernel schema gate changed", ErrIneligibleChange)
+			return fmt.Errorf("%w：internal/kernel 的 openKernel 数据库闸门被改动，不允许自动晋升", ErrIneligibleChange)
 		}
 		changed = true
 	}
 	if !changed {
-		return fmt.Errorf("%w: requires a Go implementation change", ErrIneligibleChange)
+		if len(desktopFiles) > 0 {
+			return fmt.Errorf("%w：缺少实质源码变更：%s 属于桌面外壳，只能随 internal/ 或 cmd/polis/ 下的 Go 后端实质改动一起提交", ErrIneligibleChange, strings.Join(desktopFiles, "、"))
+		}
+		return fmt.Errorf("%w：缺少实质源码变更：只有注释、格式或测试文件变化，internal/ 或 cmd/polis/ 下至少要有一处可执行声明改变", ErrIneligibleChange)
 	}
 	return nil
 }
