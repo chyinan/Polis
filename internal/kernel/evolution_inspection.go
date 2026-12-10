@@ -144,7 +144,7 @@ VALUES($1,$2,$3,$4,'evolution',true)`, s.company, id, fmt.Sprintf("自主分析 
 // gap itself, and either evidence path can promote the result.
 func evolutionInspectionBrief(previous, digest string) string {
 	description := "本轮没有预设方向。先读取老板指导并逐条落实仍未完成的部分；指导全部完成后再自主选题。" +
-		"动态分析项目现状：阅读 docs/ 与 spec/ 中的目标和规划，检索源码中的 TODO、未完成功能与桩实现，梳理模块结构与重复路径，找出测试覆盖缺口。" +
+		"动态分析项目现状：阅读 README.md、AGENTS.md 中的目标与架构说明（docs/、spec/ 存在时一并阅读），检索源码中的 TODO、未完成功能与桩实现，梳理模块结构与重复路径，找出测试覆盖缺口。" +
 		"列出候选问题，按对 Polis 实际能力的价值排序，选出本轮最值得做的一项，并在规划中写明分析过程与选择理由。" +
 		"优先补齐缺失的能力与架构缺陷，例如终端命令执行、员工动态并行协作与高效通信、动态任务目标、工作流编排与整体架构优化，而不是反复微调边缘错误码。" +
 		"结合近期检查记录避开刚做过或刚失败的方向；若同一方向已连续修补，换一个更有价值的问题。" +

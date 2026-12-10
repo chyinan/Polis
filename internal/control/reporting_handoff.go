@@ -100,7 +100,7 @@ func (w *providerWorker) assignmentPrompt(prompt string) string {
 			prompt += "\nPromotion requires either a named test that fails on the original source and passes on the candidate, or new named tests that pass on the candidate while the full baseline suite also passes. A baseline compile error is insufficient. Automatic promotion covers Go sources under internal/ and cmd/polis/, SQL migrations under db/migrations/ (applied in an isolated trial database) and files under frontend/ (the trial must build them). New tests must actually run on the candidate; skipped tests do not count."
 		}
 		if c.Category == "evolution" && phase != "review" {
-			prompt += "\nFollow the operator guidance first, then analyze the current project (docs/, spec/, source TODOs, module structure, test gaps) together with the previous findings to choose the most valuable task yourself; there is no preassigned direction. Prioritize architectural defects and missing capabilities that limit what Polis can do. If the evidence supports no actionable repair, call evolution_no_change with the files examined, findings and promising follow-up, then stop."
+			prompt += "\nFollow the operator guidance first, then analyze the current project (README.md and AGENTS.md, plus docs/ and spec/ when present, source TODOs, module structure, test gaps) together with the previous findings to choose the most valuable task yourself; there is no preassigned direction. Prioritize architectural defects and missing capabilities that limit what Polis can do. If the evidence supports no actionable repair, call evolution_no_change with the files examined, findings and promising follow-up, then stop."
 		}
 	}
 	if special {
