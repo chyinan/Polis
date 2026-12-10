@@ -156,7 +156,7 @@ func (t EmployeeTools) call(ctx context.Context, name, key string, raw []byte) (
 		if t.Maintenance != nil && t.Maintenance.SupervisorPhase == "review" {
 			h.Task.FlowNote = t.Maintenance.reviewNote(h.Task.FlowNote) + "\nRead repository_evidence for patch and check results."
 		}
-		return ToolResult{Data: h}, e
+		return t.workCurrentResult(ctx, h, e)
 	case "workspace_replace":
 		if t.ReadOnly {
 			return ToolResult{}, core.Denied
