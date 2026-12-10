@@ -366,12 +366,12 @@ func (k *Kernel) TXFinalizeWorkerBeforeProcess(ctx context.Context, b Binding, r
 }
 const (
 	noSubmitRetryMarker = "[auto-retry:no-submit]"
-	noSubmitRetryNote   = "上次会话在未调用 repository_verify 的情况下结束。本次不要等待同事回复；完成改动后必须调用 repository_verify 提交。"
+	noSubmitRetryNote   = "上次会话在未提交的情况下结束。本次不要等待同事回复；完成后先调用 workspace_check，PASS 后调用 task_submit 提交。"
 	noSubmitRetryLimit  = 2
 	// Provider-side failures (transport errors, early stop reasons) are not the
 	// model forgetting to submit; they get their own, larger retry budget.
 	providerRetryMarker = "[auto-retry:provider-failure]"
-	providerRetryNote   = "上次会话因提供方运行错误中断（不是未提交）。请基于工作区现有进度继续，完成改动后调用 repository_verify 提交。"
+	providerRetryNote   = "上次会话因提供方运行错误中断（不是未提交）。请基于工作区现有进度继续，完成后先调用 workspace_check，PASS 后调用 task_submit 提交。"
 	providerRetryLimit  = 10
 )
 
@@ -400,9 +400,12 @@ func (k *Kernel) TXConfirmStopped(ctx context.Context, b Binding, proof runner.S
  AND reason='provider_terminal' AND data->>'state' IN ('failed','inconclusive') AND data->>'outcome'<>'cancelled')`, b.scope.company, b.session).Scan(&providerFailed); e != nil {
 				return Receipt{}, e
 			}
-			if providerFailed {
-				marker, note, limit = providerRetryMarker, providerRetryNote, providerRetryLimit
+			var maintenanceEngineer bool
+			if e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM maintenance_cases c JOIN tasks t ON t.company_id=c.company_id AND t.mission_id=c.mission_id
+ WHERE c.company_id=$1 AND t.id=$2 AND c.employee_id=$3 AND COALESCE(t.flow_phase,'') NOT IN ('plan','review'))`, b.scope.company, b.task, b.employee).Scan(&maintenanceEngineer); e != nil {
+				return Receipt{}, e
 			}
+			marker, note, limit = noSubmitRetryPolicy(providerFailed, maintenanceEngineer)
 			if _, e = tx.Exec(ctx, `UPDATE tasks SET
  state=CASE WHEN (length(flow_note)-length(replace(flow_note,$3,'')))/length($3) < $5 THEN 'ready' ELSE 'blocked' END,
  flow_note=CASE WHEN (length(flow_note)-length(replace(flow_note,$3,'')))/length($3) < $5 THEN flow_note||chr(10)||$3||' '||$4 ELSE flow_note END
