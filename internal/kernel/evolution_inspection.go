@@ -103,6 +103,7 @@ OR EXISTS(SELECT 1 FROM maintenance_cases WHERE company_id=$1 AND auto_attempt_s
 	}
 	defer rows.Close()
 	var recent []string
+	var records []evolutionRecord
 	for rows.Next() {
 		var title, status, displayStatus, reason, summary string
 		if err := rows.Scan(&title, &status, &displayStatus, &reason, &summary); err != nil {
@@ -113,6 +114,7 @@ OR EXISTS(SELECT 1 FROM maintenance_cases WHERE company_id=$1 AND auto_attempt_s
 			preview = preview[:160]
 		}
 		recent = append(recent, title+" · "+displayStatus+" · "+reason+" "+string(preview))
+		records = append(records, evolutionRecord{Title: title, Status: displayStatus, Reason: evolutionRecordReason(reason, summary), Summary: evolutionOutcome(status, summary)})
 	}
 	if err := rows.Err(); err != nil {
 		return "", err
@@ -126,7 +128,7 @@ OR EXISTS(SELECT 1 FROM maintenance_cases WHERE company_id=$1 AND auto_attempt_s
 	if guidance != "" {
 		description = "老板指导（最高优先级，必须逐条落实，不得只回复确认）：\n" + guidance + "\n"
 	}
-	description += evolutionInspectionBrief(previous)
+	description += evolutionInspectionBrief(previous, evolutionHistoryDigest(records))
 	if len(guidanceIDs) > 0 {
 		// Promotion marks exactly these instructions applied.
 		description += "\n" + guidanceMarker + strings.Join(guidanceIDs, ",")
@@ -140,7 +142,7 @@ VALUES($1,$2,$3,$4,'evolution',true)`, s.company, id, fmt.Sprintf("自主分析 
 // The inspection has no preset area: rotating a fixed list of subsystems kept
 // autonomous work on small repairs. The employee chooses the most valuable
 // gap itself, and either evidence path can promote the result.
-func evolutionInspectionBrief(previous string) string {
+func evolutionInspectionBrief(previous, digest string) string {
 	description := "本轮没有预设方向。先读取老板指导并逐条落实仍未完成的部分；指导全部完成后再自主选题。" +
 		"动态分析项目现状：阅读 docs/ 与 spec/ 中的目标和规划，检索源码中的 TODO、未完成功能与桩实现，梳理模块结构与重复路径，找出测试覆盖缺口。" +
 		"列出候选问题，按对 Polis 实际能力的价值排序，选出本轮最值得做的一项，并在规划中写明分析过程与选择理由。" +
@@ -149,6 +151,9 @@ func evolutionInspectionBrief(previous string) string {
 		"可以新增功能、重构模块、跨包调整接口，改动规模与目标相称即可，保留现有测试、凭据与权限边界。" +
 		"交付必须带新的独立命名测试，任选一种证据：修复缺陷时证明基线失败而候选通过；新增功能或重构时，新增独立命名测试在候选通过且基线全部通过。" +
 		"只有确实找不到值得做的改进时，才调用 evolution_no_change 说明已检查的路径、结论和建议的后续方向。"
+	if digest != "" {
+		description += "\n近期结果统计\n" + digest
+	}
 	if previous != "" {
 		description += "\n近期检查记录\n" + previous
 	}
