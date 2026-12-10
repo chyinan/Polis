@@ -204,11 +204,16 @@ func (t EmployeeTools) callMaintenanceTool(ctx context.Context, name, key string
 			result.Diff = ""
 			verifyErr = errors.New("the patch exceeds 512 KiB; narrow the change before submitting it for review")
 		}
-		if verifyErr == nil && result.Passed && c.IsEvolution && c.Category != "request" && len(result.RepairedTests) == 0 {
-			verifyErr = errors.New("add a regression test that executes and fails on the baseline and passes on the candidate, then verify again")
+		if verifyErr == nil && result.Passed && c.IsEvolution && c.Category != "request" && !result.AutonomousEvidence() {
+			verifyErr = errors.New("add a regression test that executes and fails on the baseline and passes on the candidate, or new named tests for a new capability that pass on the candidate while the full baseline suite passes, then verify again")
 		}
 		result.Baseline.Output = maintenanceLogExcerpt(result.Baseline.Output)
 		result.Candidate.Output = maintenanceLogExcerpt(result.Candidate.Output)
+		if result.BaselineSuite != nil {
+			suite := *result.BaselineSuite
+			suite.Output = maintenanceLogExcerpt(suite.Output)
+			result.BaselineSuite = &suite
+		}
 		reportData := struct {
 			maintenance.VerificationResult
 			Error string `json:"error,omitempty"`
@@ -232,6 +237,11 @@ func (t EmployeeTools) callMaintenanceTool(ctx context.Context, name, key string
 		}
 		if reportData.Candidate.Outcome == "passed" {
 			reportData.Candidate.Output = ""
+		}
+		if reportData.BaselineSuite != nil && reportData.BaselineSuite.Outcome == "passed" {
+			suite := *reportData.BaselineSuite
+			suite.Output = ""
+			reportData.BaselineSuite = &suite
 		}
 		return ToolResult{Data: reportData}, nil
 	default:

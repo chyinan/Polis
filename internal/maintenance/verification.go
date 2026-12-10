@@ -43,8 +43,35 @@ type VerificationResult struct {
 	Candidate            VerificationRun `json:"candidate"`
 	MissingBaselineTests []string        `json:"missingBaselineTests,omitempty"`
 	RepairedTests        []string        `json:"repairedTests,omitempty"`
-	Passed               bool            `json:"passed"`
-	Diff                 string          `json:"-"`
+	// BaselineSuite is the unmodified base commit. It runs only when the added
+	// tests cannot build against the baseline, i.e. they exercise new APIs, so
+	// a new capability can prove the baseline suite still passes in full.
+	BaselineSuite *VerificationRun `json:"baselineSuite,omitempty"`
+	// NewTests are top-level tests the candidate passes that the baseline
+	// suite never executed: evidence for a new capability.
+	NewTests []string `json:"newTests,omitempty"`
+	Passed   bool     `json:"passed"`
+	Diff     string   `json:"-"`
+}
+
+// RepairEvidence reports a named baseline test failure the candidate repairs.
+func (r VerificationResult) RepairEvidence() bool {
+	return r.Baseline.Outcome == "test_failed" && len(r.RepairedTests) > 0 && strings.TrimSpace(r.RepairedTests[0]) != ""
+}
+
+// FeatureEvidence reports added tests that need the candidate to build, pass
+// on it, and leave the complete, unmodified baseline suite passing.
+func (r VerificationResult) FeatureEvidence() bool {
+	s := r.BaselineSuite
+	return r.Baseline.Outcome == "build_failed" && len(r.RegressionTests) > 0 && s != nil &&
+		s.Outcome == "passed" && s.ExitCode == 0 && s.TestsPassed > 0 && s.TestsFailed == 0 &&
+		len(r.NewTests) > 0 && strings.TrimSpace(r.NewTests[0]) != ""
+}
+
+// AutonomousEvidence is the evidence an unrequested change needs: a repaired
+// failing test, or new named tests over an intact baseline suite.
+func (r VerificationResult) AutonomousEvidence() bool {
+	return r.RepairEvidence() || r.FeatureEvidence()
 }
 
 var imageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -210,6 +237,15 @@ func (e Engine) Verify(ctx context.Context, id string) (VerificationResult, erro
 	if err != nil {
 		return result, fmt.Errorf("baseline verification: %w", err)
 	}
+	if result.Baseline.Outcome == "build_failed" && len(result.RegressionTests) > 0 {
+		// The added tests reference new code. Run the pure baseline so the
+		// candidate must still execute and pass every existing test.
+		suite, err := e.runSnapshot(ctx, host, result.Image, c.BaseCommit)
+		if err != nil {
+			return result, fmt.Errorf("baseline suite verification: %w", err)
+		}
+		result.BaselineSuite = &suite
+	}
 	result.Candidate, err = e.runSnapshot(ctx, host, result.Image, c.CandidateCommit)
 	if err != nil {
 		return result, fmt.Errorf("candidate verification: %w", err)
@@ -219,16 +255,41 @@ func (e Engine) Verify(ctx context.Context, id string) (VerificationResult, erro
 }
 
 func (r *VerificationResult) compareTests() {
+	missing := make(map[string]struct{})
 	for name := range r.Baseline.executed {
 		if _, ok := r.Candidate.executed[name]; !ok {
-			r.MissingBaselineTests = append(r.MissingBaselineTests, name)
+			missing[name] = struct{}{}
 		}
+	}
+	if r.BaselineSuite != nil {
+		for name := range r.BaselineSuite.executed {
+			if _, ok := r.Candidate.executed[name]; !ok {
+				missing[name] = struct{}{}
+			}
+		}
+	}
+	for name := range missing {
+		r.MissingBaselineTests = append(r.MissingBaselineTests, name)
 	}
 	slices.Sort(r.MissingBaselineTests)
 	if len(r.MissingBaselineTests) > 0 && r.Candidate.Outcome == "passed" {
 		r.Candidate.Outcome = "baseline_tests_missing"
 	}
-	r.Passed = r.Candidate.Outcome == "passed" && r.Baseline.Outcome != "incomplete_test_inventory"
+	r.Passed = r.Candidate.Outcome == "passed" && r.Baseline.Outcome != "incomplete_test_inventory" &&
+		(r.BaselineSuite == nil || r.BaselineSuite.Outcome != "incomplete_test_inventory")
+	if r.Passed && r.BaselineSuite != nil && r.BaselineSuite.Outcome == "passed" {
+		for name := range r.Candidate.executed {
+			if _, old := r.BaselineSuite.executed[name]; !old {
+				if _, failed := r.Candidate.failedNames[name]; !failed {
+					r.NewTests = append(r.NewTests, name)
+				}
+			}
+		}
+		slices.Sort(r.NewTests)
+		if len(r.NewTests) > 16 {
+			r.NewTests = r.NewTests[:16]
+		}
+	}
 	if len(r.MissingBaselineTests) > 32 {
 		r.MissingBaselineTests = r.MissingBaselineTests[:32]
 	}

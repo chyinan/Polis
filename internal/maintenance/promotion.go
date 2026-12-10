@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	ErrInsufficientRegressionEvidence = errors.New("an autonomous change must make a named failing baseline test pass on the candidate")
+	ErrInsufficientRegressionEvidence = errors.New("an autonomous change must make a named failing baseline test pass on the candidate, or add new named tests that pass on the candidate while the full baseline suite passes")
 	ErrVerificationCoverage           = errors.New("package outside the configured Go checks")
 	ErrIneligibleChange               = errors.New("change is ineligible for automatic backend activation")
 )
@@ -101,7 +101,10 @@ func (r VerificationResult) checkOutcomes(explicitlyRequested bool) error {
 	default:
 		return errors.New("baseline comparison did not complete")
 	}
-	if !explicitlyRequested && (r.Baseline.Outcome != "test_failed" || len(r.RepairedTests) == 0 || strings.TrimSpace(r.RepairedTests[0]) == "") {
+	// A baseline that merely passes proves nothing about the change. A failing
+	// baseline test must be repaired, or the added tests must require the new
+	// code to build while the unmodified baseline suite passes in full.
+	if !explicitlyRequested && !r.AutonomousEvidence() {
 		return ErrInsufficientRegressionEvidence
 	}
 	return nil

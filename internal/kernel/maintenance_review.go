@@ -65,6 +65,9 @@ func (m *MaintenanceEmployeeTools) ReviewPrompt(note string) string {
 		tests = fmt.Sprintf("Baseline %s (%d passed, %d failed, exit %d). Candidate %s (%d passed, %d failed, exit %d). Repaired tests: %v. Command: %v. For detailed logs use repository_evidence with section tests.",
 			report.Baseline.Outcome, report.Baseline.TestsPassed, report.Baseline.TestsFailed, report.Baseline.ExitCode,
 			report.Candidate.Outcome, report.Candidate.TestsPassed, report.Candidate.TestsFailed, report.Candidate.ExitCode, report.RepairedTests, report.Command)
+		if s := report.BaselineSuite; s != nil {
+			tests += fmt.Sprintf(" Unmodified baseline suite %s (%d passed, %d failed, exit %d). New capability tests: %v.", s.Outcome, s.TestsPassed, s.TestsFailed, s.ExitCode, report.NewTests)
+		}
 	}
 	return m.reviewNote(note) + "\nPatch:\n" + inlineReviewEvidence("diff", e.Diff) + "\nCheck results:\n" + tests
 }

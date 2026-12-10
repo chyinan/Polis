@@ -3,6 +3,7 @@ package kernel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -64,7 +65,7 @@ OR EXISTS(SELECT 1 FROM maintenance_cases WHERE company_id=$1 AND auto_attempt_s
 	}
 	rows, err := tx.Query(ctx, `SELECT left(title,80),status,COALESCE(NULLIF(trial_status,''),status),
  COALESCE(NULLIF(trial_reason,''),auto_attempt_reason),inspection_summary
- FROM maintenance_cases WHERE company_id=$1 AND is_evolution ORDER BY updated_at DESC,id LIMIT 3`, s.company)
+ FROM maintenance_cases WHERE company_id=$1 AND is_evolution ORDER BY updated_at DESC,id LIMIT 8`, s.company)
 	if err != nil {
 		return "", err
 	}
@@ -85,16 +86,28 @@ OR EXISTS(SELECT 1 FROM maintenance_cases WHERE company_id=$1 AND auto_attempt_s
 		return "", err
 	}
 	previous := strings.Join(recent, "\n")
-	areas := []string{"任务交接与恢复", "任务验收与证据", "工具调用与错误处理", "会话压缩与工作上下文", "员工进程生命周期", "指派与负责人审核"}
-	area := areas[count%int64(len(areas))]
-	description := "先读取老板指导，优先处理仍未解决的用户可见问题和长期目标。避免反复微调边缘错误码。没有对应问题时检查当前 Polis Go 后端的" + area + "。选一个可复现、影响实际使用的问题，说明触发输入和预期结果。新增独立命名的回归测试，证明基线失败而候选通过。只改相关实现，保留现有测试和权限边界。若检查后没有可证实的问题，调用 evolution_no_change 说明已检查的路径和结论。"
+	id := newID()
+	_, err = tx.Exec(ctx, `INSERT INTO maintenance_cases(company_id,id,title,description,category,is_evolution)
+VALUES($1,$2,$3,$4,'evolution',true)`, s.company, id, fmt.Sprintf("自主分析 #%d", count+1), evolutionInspectionBrief(previous))
+	return id, err
+}
+
+// The inspection has no preset area: rotating a fixed list of subsystems kept
+// autonomous work on small repairs. The employee chooses the most valuable
+// gap itself, and either evidence path can promote the result.
+func evolutionInspectionBrief(previous string) string {
+	description := "本轮没有预设方向。先读取老板指导并逐条落实仍未完成的部分；指导全部完成后再自主选题。" +
+		"动态分析项目现状：阅读 docs/ 与 spec/ 中的目标和规划，检索源码中的 TODO、未完成功能与桩实现，梳理模块结构与重复路径，找出测试覆盖缺口。" +
+		"列出候选问题，按对 Polis 实际能力的价值排序，选出本轮最值得做的一项，并在规划中写明分析过程与选择理由。" +
+		"优先补齐缺失的能力与架构缺陷，例如终端命令执行、员工动态并行协作与高效通信、动态任务目标、工作流编排与整体架构优化，而不是反复微调边缘错误码。" +
+		"结合近期检查记录避开刚做过或刚失败的方向；若同一方向已连续修补，换一个更有价值的问题。" +
+		"可以新增功能、重构模块、跨包调整接口，改动规模与目标相称即可，保留现有测试、凭据与权限边界。" +
+		"交付必须带新的独立命名测试，任选一种证据：修复缺陷时证明基线失败而候选通过；新增功能或重构时，新增独立命名测试在候选通过且基线全部通过。" +
+		"只有确实找不到值得做的改进时，才调用 evolution_no_change 说明已检查的路径、结论和建议的后续方向。"
 	if previous != "" {
 		description += "\n近期检查记录\n" + previous
 	}
-	id := newID()
-	_, err = tx.Exec(ctx, `INSERT INTO maintenance_cases(company_id,id,title,description,category,is_evolution)
-VALUES($1,$2,$3,$4,'evolution',true)`, s.company, id, "检查"+area, description)
-	return id, err
+	return description
 }
 
 func closeEvolutionWork(ctx context.Context, tx pgx.Tx, s Scope, caseID, mission, status, summary string) error {
