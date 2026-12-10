@@ -58,6 +58,30 @@ func ProductEmployeeTools() []any {
 	})
 }
 
+// ProductDelegateTool is the task_delegate definition. It is kept out of
+// ProductEmployeeTools() (the 17-tool base, which maintenance surfaces derive
+// from) and is added by ProductEmployeeToolsWithDelegation().
+func ProductDelegateTool() []any {
+	return productTools([]peerToolDefinition{
+		{"task_delegate", "Delegate one sub-goal of your current task to an active, non-standby teammate in this mission. The teammate receives a new assigned task and a peer notification. A task generation can have one delegation at a time. Returns the new task ID.", map[string]any{"goal": map[string]any{"type": "string"}, "recipient": map[string]any{"type": "string"}}},
+	})
+}
+
+// ProductEmployeeToolsWithDelegation is the product-worker surface delivered
+// to runtimes through provider.ProductToolSurfaceWithDelegation(): the base
+// contract (provider.ProductToolSurface() stays the 17-tool baseline) plus
+// task_delegate right after peer_receive.
+func ProductEmployeeToolsWithDelegation() []any {
+	var tools []any
+	for _, raw := range ProductEmployeeTools() {
+		tools = append(tools, raw)
+		if raw.(map[string]any)["name"] == "polis_peer_receive" {
+			tools = append(tools, ProductDelegateTool()...)
+		}
+	}
+	return tools
+}
+
 func ReviewerTools() []any {
 	definitions := []struct {
 		name, description string

@@ -241,12 +241,12 @@ func buildWorkerAdapter(runtime *kernel.Kernel) (control.WorkerAdapter, error) {
 		transport := os.Getenv("POLIS_PROVIDER_TRANSPORT")
 		var providerRuntime provider.Runtime
 		if transport == "fake" {
-			providerRuntime = provider.NewFakeRuntime(provider.FakeRuntimeConfig{Model: os.Getenv("POLIS_PROVIDER_MODEL"), Effort: os.Getenv("POLIS_PROVIDER_EFFORT"), Profile: os.Getenv("POLIS_PROVIDER_PROFILE"), Purpose: os.Getenv("POLIS_PROVIDER_PURPOSE"), ToolCallLimit: envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16), TurnDelay: 100 * time.Millisecond})
+			providerRuntime = provider.NewProductFakeRuntime(provider.FakeRuntimeConfig{Model: os.Getenv("POLIS_PROVIDER_MODEL"), Effort: os.Getenv("POLIS_PROVIDER_EFFORT"), Profile: os.Getenv("POLIS_PROVIDER_PROFILE"), Purpose: os.Getenv("POLIS_PROVIDER_PURPOSE"), ToolCallLimit: envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16), TurnDelay: 100 * time.Millisecond})
 		} else if transport == "opencode" {
-			providerRuntime = provider.NewOpenCodeRuntime(os.Getenv("POLIS_PROVIDER_MODEL"), os.Getenv("POLIS_PROVIDER_EFFORT"), envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16))
+			providerRuntime = provider.NewProductOpenCodeRuntime(os.Getenv("POLIS_PROVIDER_MODEL"), os.Getenv("POLIS_PROVIDER_EFFORT"), envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16))
 		} else if transport == "codex" {
 			config := codexRuntimeConfigFromEnvironment()
-			config.ToolSurface = provider.ProductToolSurface()
+			config.ToolSurface = provider.ProductToolSurfaceWithDelegation()
 			if config.RuntimeManifestPath != "" || config.BinarySHA256 != "" || config.HelperSHA256 != "" {
 				bound, err := provider.BindCodexRuntimeConfig(config)
 				if err != nil {
@@ -275,7 +275,7 @@ func codexRuntimeConfigFromEnvironment() provider.CodexRuntimeConfig {
 		Root: os.Getenv("POLIS_PROVIDER_ROOT"), EvidenceRoot: os.Getenv("POLIS_PROVIDER_EVIDENCE"),
 		Model: os.Getenv("POLIS_PROVIDER_MODEL"), Effort: os.Getenv("POLIS_PROVIDER_EFFORT"),
 		ExpectedVersion: os.Getenv("POLIS_PROVIDER_EXPECTED_VERSION"), TransportPolicy: codex.DefaultTransportPolicy(),
-		ToolSurface: provider.ProductToolSurface(), Purpose: os.Getenv("POLIS_PROVIDER_PURPOSE"),
+		ToolSurface: provider.ProductToolSurfaceWithDelegation(), Purpose: os.Getenv("POLIS_PROVIDER_PURPOSE"),
 
 		ExecutionEnvelope:        os.Getenv("POLIS_PROVIDER_EXECUTION_ENVELOPE"),
 		ToolSurfaceQualification: os.Getenv("POLIS_PROVIDER_TOOL_SURFACE_QUALIFICATION"),

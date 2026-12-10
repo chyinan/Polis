@@ -165,6 +165,27 @@ func (t EmployeeTools) callMissionTool(ctx context.Context, name, key string, ra
 			}
 		}
 		return ToolResult{Receipt: &receipt}, err
+	case "task_delegate":
+		// Maintenance engineers and plan/review supervisors never delegate.
+		if t.Maintenance != nil {
+			return ToolResult{}, core.Denied
+		}
+		var a struct {
+			Recipient string `json:"recipient"`
+			Goal      string `json:"goal"`
+		}
+		if err := strictArgs(raw, &a); err != nil {
+			return ToolResult{}, err
+		}
+		var inbox peerInboxAddress
+		receipt, err := k.TXWrite(ctx, b.scope, &b, key, "mission.task.delegated", a, func(tx pgx.Tx) (Receipt, error) {
+			inbox = peerInboxAddress{}
+			return k.delegateTask(ctx, tx, b, a.Recipient, a.Goal, &inbox)
+		})
+		if err == nil && inbox != (peerInboxAddress{}) {
+			k.peerWaiters.notify(inbox)
+		}
+		return ToolResult{Receipt: &receipt}, err
 	case "peer_receive":
 		if err := strictArgs(raw, &struct{}{}); err != nil {
 			return ToolResult{}, err

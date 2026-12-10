@@ -23,8 +23,18 @@ type ToolSurface struct {
 	AggregateSchemaBytes  int
 }
 
+// ProductToolSurface is the pinned 17-tool base contract. Maintenance and
+// supervisor surfaces derive from it and never include task_delegate.
 func ProductToolSurface() ToolSurface {
 	return ToolSurfaceFromTools(codex.ProductEmployeeTools())
+}
+
+// ProductToolSurfaceWithDelegation is the base contract plus task_delegate.
+// NewProductOpenCodeRuntime, NewProductFakeRuntime and cmd/polis's
+// codexRuntimeConfigFromEnvironment hand it to the product worker runtimes
+// so real employees are offered polis_task_delegate.
+func ProductToolSurfaceWithDelegation() ToolSurface {
+	return ToolSurfaceFromTools(codex.ProductEmployeeToolsWithDelegation())
 }
 
 func ToolSurfaceFromTools(tools []any) ToolSurface {

@@ -37,7 +37,7 @@ type FakeRuntime struct {
 
 const (
 	OfflineExecutionEnvelope        = "polis-product-offline-runtime@1"
-	ProductToolSurfaceQualification = "polis-product-tool-surface@5"
+	ProductToolSurfaceQualification = "polis-product-tool-surface@6"
 )
 
 func NewFakeRuntime(config FakeRuntimeConfig) *FakeRuntime {
@@ -61,6 +61,14 @@ func NewFakeRuntime(config FakeRuntimeConfig) *FakeRuntime {
 	}
 	profile := ExecutionProfile{Model: config.Model, Effort: config.Effort, Profile: config.Profile, ToolCallLimit: config.ToolCallLimit, Purpose: config.Purpose, ExecutionEnvelope: config.ExecutionEnvelope, ToolSurfaceQualification: ProductToolSurfaceQualification, TransportPolicy: codex.DefaultTransportPolicy()}
 	return &FakeRuntime{config: config, surface: ProductToolSurface(), profile: profile}
+}
+
+// NewProductFakeRuntime is the offline product-worker runtime used by
+// cmd/polis: NewFakeRuntime with the delegation-enabled product surface.
+func NewProductFakeRuntime(config FakeRuntimeConfig) *FakeRuntime {
+	r := NewFakeRuntime(config)
+	r.surface = ProductToolSurfaceWithDelegation()
+	return r
 }
 
 func (r *FakeRuntime) Mode() string                       { return "fake" }

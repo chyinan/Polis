@@ -56,6 +56,16 @@ func NewOpenCodeRuntime(model, effort string, limit int) *OpenCodeRuntime {
 	surface := ProductToolSurface()
 	return &OpenCodeRuntime{binary: bin, surface: surface, profile: ExecutionProfile{Model: model, Effort: effort, Profile: model + "/" + effort, Purpose: "product-artifact", ToolCallLimit: limit, ExecutionEnvelope: surface.ManifestDigest, ToolSurfaceQualification: ProductToolSurfaceQualification, TransportPolicy: codex.DefaultTransportPolicy()}}
 }
+// NewProductOpenCodeRuntime is the product-worker OpenCode runtime used by
+// cmd/polis: NewOpenCodeRuntime with the delegation-enabled product surface,
+// so real employees are offered polis_task_delegate. Maintenance runtimes are
+// derived separately and keep their own tool surfaces.
+func NewProductOpenCodeRuntime(model, effort string, limit int) *OpenCodeRuntime {
+	r := NewOpenCodeRuntime(model, effort, limit)
+	r.surface = ProductToolSurfaceWithDelegation()
+	r.profile.ExecutionEnvelope = r.surface.ManifestDigest
+	return r
+}
 func (r *OpenCodeRuntime) Mode() string                       { return "opencode" }
 func (r *OpenCodeRuntime) ToolSurface() ToolSurface           { return r.surface }
 func (r *OpenCodeRuntime) ExecutionProfile() ExecutionProfile { return r.profile }

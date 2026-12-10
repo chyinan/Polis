@@ -61,7 +61,7 @@ func NewCompactionRecovery(home, task string) (*CompactionRecovery, error) {
 		return nil, err
 	}
 	r := &CompactionRecovery{home: abs, task: task, cwd: "/work", nativeHome: "/home/codex", command: `cat ../home/codex/polis-continuation.txt`, completed: make(map[string]bool)}
-	r.registered = recoveryToolNames(ProductEmployeeTools())
+	r.registered = recoveryToolNames(ProductEmployeeToolsWithDelegation())
 	r.threadTools = make(map[string]map[string]bool)
 	if runtime.GOOS == "windows" {
 		r.nativeHome = abs
