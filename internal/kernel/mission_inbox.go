@@ -64,12 +64,26 @@ WHERE m.company_id=$1 AND m.task_id=$2 AND m.recipient=$3 AND m.delivery_state='
 var errPeerChangePending = errors.New("unread peer requirement change")
 
 func acknowledgePeerMessage(ctx context.Context, tx pgx.Tx, b Binding, changesOnly bool) (Receipt, error) {
-	var id string
-	err := tx.QueryRow(ctx, "SELECT m.id"+unreadPeerMessages+" AND (NOT $4 OR m.kind='request') ORDER BY e.company_seq LIMIT 1 FOR UPDATE OF m", b.scope.company, b.task, b.employee, changesOnly).Scan(&id)
+	var id, kind, sender, body string
+	err := tx.QueryRow(ctx, "SELECT m.id,m.kind,m.sender,m.body"+unreadPeerMessages+" AND (NOT $4 OR m.kind='request') ORDER BY e.company_seq LIMIT 1 FOR UPDATE OF m", b.scope.company, b.task, b.employee, changesOnly).Scan(&id, &kind, &sender, &body)
 	if err != nil {
 		return Receipt{}, err
 	}
 	_, err = tx.Exec(ctx, "UPDATE messages SET delivery_state='acknowledged' WHERE company_id=$1 AND id=$2", b.scope.company, id)
+	if err != nil {
+		return Receipt{ID: id, Status: "acknowledged"}, err
+	}
+	// An acknowledged requirement change becomes part of the task goal in the
+	// same transaction, so work_current, review and recovery all see it.
+	if kind == "request" {
+		var note string
+		if err = tx.QueryRow(ctx, "SELECT flow_note FROM tasks WHERE company_id=$1 AND id=$2 FOR UPDATE", b.scope.company, b.task).Scan(&note); err != nil {
+			return Receipt{ID: id, Status: "acknowledged"}, err
+		}
+		if next := requirementChangeNote(note, sender, body); next != note {
+			_, err = tx.Exec(ctx, "UPDATE tasks SET flow_note=$3 WHERE company_id=$1 AND id=$2", b.scope.company, b.task, next)
+		}
+	}
 	return Receipt{ID: id, Status: "acknowledged"}, err
 }
 
