@@ -110,37 +110,59 @@ func (t EmployeeTools) callMissionTool(ctx context.Context, name, key string, ra
 		if strings.TrimSpace(a.Body) == "" || len(a.Body) > core.MaxContent {
 			return ToolResult{}, core.Malformed
 		}
-		var recipientInbox peerInboxAddress
+		var inboxes []peerInboxAddress
 		receipt, err := k.TXWrite(ctx, b.scope, &b, key, "mission.peer.sent", a, func(tx pgx.Tx) (Receipt, error) {
-			id := newID()
-			var peerTask, recipient, mission string
-			var matches int
-			e := tx.QueryRow(ctx, `SELECT peer.id,peer.owner,me.mission_id,CASE WHEN $3<>'' THEN 1 ELSE count(*) OVER() END FROM tasks me JOIN tasks peer ON peer.company_id=me.company_id AND peer.mission_id=me.mission_id AND peer.kind='compat' AND peer.owner<>me.owner JOIN employees emp ON emp.company_id=peer.company_id AND emp.id=peer.owner AND emp.enabled AND NOT emp.standby WHERE me.company_id=$1 AND me.id=$2 AND me.state='working' AND ($3='' OR peer.owner=$3) AND (NOT $4 OR peer.state IN ('ready','working')) ORDER BY (peer.flow_parent=me.flow_parent AND peer.flow_generation=me.flow_generation) DESC NULLS LAST,(peer.state='working') DESC,(peer.state='ready') DESC,peer.id LIMIT 1`, company, b.task, a.Recipient, a.ChangesRequirements).Scan(&peerTask, &recipient, &mission, &matches)
-			if errors.Is(e, pgx.ErrNoRows) {
-				return Receipt{}, core.OutOfScope
-			}
+			inboxes = nil
+			rows, e := tx.Query(ctx, `SELECT peer.id,peer.owner,peer.state,me.mission_id FROM tasks me JOIN tasks peer ON peer.company_id=me.company_id AND peer.mission_id=me.mission_id AND peer.kind='compat' AND peer.owner<>me.owner JOIN employees emp ON emp.company_id=peer.company_id AND emp.id=peer.owner AND emp.enabled AND NOT emp.standby WHERE me.company_id=$1 AND me.id=$2 AND me.state='working' ORDER BY (peer.flow_parent=me.flow_parent AND peer.flow_generation=me.flow_generation) DESC NULLS LAST,(peer.state='working') DESC,(peer.state='ready') DESC,peer.id`, company, b.task)
 			if e != nil {
 				return Receipt{}, e
 			}
-			if matches != 1 {
-				return Receipt{}, core.Malformed
+			var candidates []peerCandidate
+			for rows.Next() {
+				var c peerCandidate
+				if e = rows.Scan(&c.task, &c.owner, &c.state, &c.mission); e != nil {
+					rows.Close()
+					return Receipt{}, e
+				}
+				candidates = append(candidates, c)
 			}
-			recipientInbox = peerInboxAddress{company, peerTask}
+			rows.Close()
+			if e = rows.Err(); e != nil {
+				return Receipt{}, e
+			}
+			targets, e := resolvePeerRecipients(candidates, b.employee, a.Recipient, a.ChangesRequirements)
+			if e != nil {
+				return Receipt{}, e
+			}
 			kind := "fyi"
 			if a.ChangesRequirements {
 				kind = "request"
 			}
-			tag, e := tx.Exec(ctx, `INSERT INTO messages(company_id,id,mission_id,task_id,sender,recipient,kind,body) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, company, id, mission, peerTask, b.employee, recipient, kind, a.Body)
-			if e != nil {
-				return Receipt{}, e
+			var first Receipt
+			for i, c := range targets {
+				id := newID()
+				tag, e := tx.Exec(ctx, `INSERT INTO messages(company_id,id,mission_id,task_id,sender,recipient,kind,body) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, company, id, c.mission, c.task, b.employee, c.owner, kind, a.Body)
+				if e != nil {
+					return Receipt{}, e
+				}
+				if tag.RowsAffected() != 1 {
+					return Receipt{}, core.OutOfScope
+				}
+				r := Receipt{ID: id, Employee: b.employee, Status: "persisted"}
+				if i == 0 {
+					first = r
+				} else if e = appendEvent(ctx, tx, b.scope, "mission.peer.sent", r); e != nil {
+					// Delivery joins each message to its own mission.peer.sent event.
+					return Receipt{}, e
+				}
+				inboxes = append(inboxes, peerInboxAddress{company, c.task})
 			}
-			if tag.RowsAffected() != 1 {
-				return Receipt{}, core.OutOfScope
-			}
-			return Receipt{ID: id, Employee: b.employee, Status: "persisted"}, nil
+			return first, nil
 		})
-		if err == nil && recipientInbox.task != "" {
-			k.peerWaiters.notify(recipientInbox)
+		if err == nil {
+			for _, inbox := range inboxes {
+				k.peerWaiters.notify(inbox)
+			}
 		}
 		return ToolResult{Receipt: &receipt}, err
 	case "peer_receive":
