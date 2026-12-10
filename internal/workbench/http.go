@@ -63,6 +63,10 @@ func serveRequest(model ReadModel, service control.CommandService, response http
 		serveMaintenance(service, path, response, request)
 		return
 	}
+	if path.endpoint == "runtime.restart" && request.Method != http.MethodPost {
+		writeError(response, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 	ctx := request.Context()
 	if request.Method == http.MethodGet {
 		switch path.endpoint {
@@ -209,6 +213,7 @@ func serveRequest(model ReadModel, service control.CommandService, response http
 				writeModelError(response, err)
 				return
 			}
+			view.Summary = BuildPeriodicSummaryNow(view)
 			writeJSON(response, http.StatusOK, view)
 		case "activity":
 			query, err := parseActivityQuery(request, path.companyID)
@@ -616,6 +621,23 @@ func serveRequest(model ReadModel, service control.CommandService, response http
 			return
 		}
 		writeJSON(response, http.StatusAccepted, instruction)
+	case "runtime.restart":
+		restartService, ok := service.(control.RuntimeRestartService)
+		if !ok {
+			writeCommandErrorForTarget(response, http.StatusNotImplemented, path.companyID, path.companyID, "company", errors.New("runtime restart service is unavailable"))
+			return
+		}
+		var input control.RestartRuntimeRequest
+		if err := decodeJSON(response, request, &input); err != nil {
+			writeCommandErrorForTarget(response, http.StatusBadRequest, path.companyID, path.companyID, "company", err)
+			return
+		}
+		receipt, err := restartService.RestartRuntime(ctx, path.companyID, input.RequestID)
+		if err != nil {
+			writeCommandErrorForTarget(response, commandStatus(err), path.companyID, path.companyID, "company", err)
+			return
+		}
+		writeJSON(response, http.StatusAccepted, receipt)
 	case "settings":
 		settingsService, ok := asRuntimeSettingsService(service)
 		if !ok {
@@ -871,6 +893,9 @@ func parsePath(path string) (parsedPath, bool) {
 	}
 	if len(parts) == 4 && parts[1] == "capabilities" && parts[2] == "mcp" && parts[3] == "qualify" {
 		return parsedPath{companyID: companyID, endpoint: "capabilities.mcp.qualify"}, true
+	}
+	if len(parts) == 3 && parts[1] == "runtime" && parts[2] == "restart" {
+		return parsedPath{companyID: companyID, endpoint: "runtime.restart"}, true
 	}
 	if len(parts) == 3 && parts[1] == "notifications" && (parts[2] == "route" || parts[2] == "test" || parts[2] == "dispatch") {
 		return parsedPath{companyID: companyID, endpoint: "notifications." + parts[2]}, true

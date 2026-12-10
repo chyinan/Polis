@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"polis/internal/core"
@@ -21,6 +22,8 @@ type Service struct {
 	runtime      *kernel.Kernel
 	worker       WorkerAdapter
 	modelCatalog provider.ModelCatalogProvider
+	restartMu    sync.Mutex
+	restarts     map[string]CommandReceipt
 }
 
 func NewService(runtime *kernel.Kernel, worker WorkerAdapter, modelCatalog ...provider.ModelCatalogProvider) *Service {

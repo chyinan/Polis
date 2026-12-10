@@ -39,6 +39,11 @@ export type UpdateRuntimeSettingsOptions = Readonly<{
   requestId: string;
 }>;
 
+export type RestartRuntimeOptions = Readonly<{
+  companyId: string;
+  requestId: string;
+}>;
+
 export type OperatorInstructionQueryOptions = Readonly<{
   companyId: string;
 }>;
@@ -291,6 +296,7 @@ export type WorkbenchApi = Readonly<{
   updateCompany(options: UpdateCompanyOptions): Promise<CompanyCommandReceipt>;
   archiveCompany(options: ArchiveCompanyOptions): Promise<CompanyCommandReceipt>;
   updateRuntimeSettings(options: UpdateRuntimeSettingsOptions): Promise<CompanyCommandReceipt>;
+  restartRuntime(options: RestartRuntimeOptions): Promise<CompanyCommandReceipt>;
   listOperatorInstructions(options: OperatorInstructionQueryOptions): Promise<ReadonlyArray<OperatorInstructionView>>;
   sendOperatorInstruction(options: CreateOperatorInstructionOptions): Promise<OperatorInstructionReceipt>;
   listCollaboration(options: CompanyScopeOptions): Promise<ReadonlyArray<CollaborationItem>>;

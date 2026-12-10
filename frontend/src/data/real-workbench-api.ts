@@ -5,7 +5,7 @@ import {validateEmployeeModelCatalog} from '../domain/workbench-validation';
 
 import type {ActivityView, ArtifactDetailView, CapabilityCatalogView, CodexModelCatalogView, CollaborationItem, CompanyCommandReceipt, CompanyOverviewView, CompanySummaryView, MissionCommandReceipt, NotificationsView, OperatorInstructionReceipt, OperatorInstructionView, OperationsView, RuntimeSettingsView, WorkspaceView} from '../domain/workbench';
 import {validateActivityEvent, validateActivityView, validateArtifactDetail, validateCapabilityCatalog, validateCodexModelCatalog, validateCollaboration, validateCompanyList, validateCompanyOverview, validateMCPToolCallQualification, validateMCPToolCallQualificationList, validateMCPToolCallReceipt, validateMCPToolCallReceiptList, validateMissionCommandReceipt, validateNotifications, validateOperatorInstructionReceipt, validateOperatorInstructions, validateOperations, validateRuntimeSettings, validateSkillReferenceRead, validateSkillSummaryPage, validateVisibleResourcePage, validateToolDescriptor, validateToolSummaryPage, validateWorkspace, validationMessage} from '../domain/workbench-validation';
-import {assertCompanyScope, CommandApiError, isValidActivityLimit, isValidOpaqueCursor, type ActivityEventListener, type ActivityQueryOptions, type ActivityStreamOptions, type ActivityStreamStatusListener, type ArchiveCompanyOptions, type CompanyDraftOptions, type CompanyScopeOptions, type ConfigureNotificationRouteOptions, type CreateMissionOptions, type CreateOperatorInstructionOptions, type DescribeVisibleToolOptions, type DispatchNotificationsOptions, type GetMCPToolCallReceiptOptions, type ImportSkillDocumentOptions, type ImportSkillLibraryOptions, type ImportSkillOptions, type ListMCPToolCallQualificationsOptions, type ListMCPToolCallReceiptsOptions, type ListVisibleResourcesOptions, type ListVisibleSkillsOptions, type ListVisibleToolsOptions, type LoadSkillOptions, type MissionCommandOptions, type OperatorInstructionQueryOptions, type QualifyMCPOptions, type ReadSkillReferenceOptions, type RegisterMCPOptions, type SkillRevisionStatusOptions, type TestNotificationOptions, type UpdateCompanyOptions, type UpdateRuntimeSettingsOptions, type UpsertCapabilityBindingOptions, type UpsertMCPToolCallQualificationOptions, type WorkbenchApi} from './workbench-api';
+import {assertCompanyScope, CommandApiError, isValidActivityLimit, isValidOpaqueCursor, type ActivityEventListener, type ActivityQueryOptions, type ActivityStreamOptions, type ActivityStreamStatusListener, type ArchiveCompanyOptions, type CompanyDraftOptions, type CompanyScopeOptions, type ConfigureNotificationRouteOptions, type CreateMissionOptions, type CreateOperatorInstructionOptions, type DescribeVisibleToolOptions, type DispatchNotificationsOptions, type GetMCPToolCallReceiptOptions, type ImportSkillDocumentOptions, type ImportSkillLibraryOptions, type ImportSkillOptions, type ListMCPToolCallQualificationsOptions, type ListMCPToolCallReceiptsOptions, type ListVisibleResourcesOptions, type ListVisibleSkillsOptions, type ListVisibleToolsOptions, type LoadSkillOptions, type MissionCommandOptions, type OperatorInstructionQueryOptions, type QualifyMCPOptions, type ReadSkillReferenceOptions, type RegisterMCPOptions, type RestartRuntimeOptions, type SkillRevisionStatusOptions, type TestNotificationOptions, type UpdateCompanyOptions, type UpdateRuntimeSettingsOptions, type UpsertCapabilityBindingOptions, type UpsertMCPToolCallQualificationOptions, type WorkbenchApi} from './workbench-api';
 
 export class RealWorkbenchApi implements WorkbenchApi {
   readonly mode = 'real' as const;
@@ -84,6 +84,13 @@ export class RealWorkbenchApi implements WorkbenchApi {
     if (options.clearApiKey) body.clearApiKey = true;
     const raw = await this.post(`/companies/${encodeURIComponent(options.companyId)}/settings`, options.requestId, body);
     return validateCompanyCommandReceipt(raw, 'runtime.settings.update');
+  }
+
+  async restartRuntime(options: RestartRuntimeOptions): Promise<CompanyCommandReceipt> {
+    assertCompanyScope(options.companyId);
+    assertRequestID(options.requestId);
+    const raw = await this.post(`/companies/${encodeURIComponent(options.companyId)}/runtime/restart`, options.requestId, {requestId: options.requestId});
+    return validateCompanyCommandReceipt(raw, 'runtime.restart');
   }
 
   async listOperatorInstructions(options: OperatorInstructionQueryOptions): Promise<ReadonlyArray<OperatorInstructionView>> {
@@ -534,7 +541,9 @@ function validateCompanyCommandReceipt(raw: unknown, expectedType: CompanyComman
   }
   const allowed = expectedType === 'notification.route.update'
     ? new Set(['active', 'archived', 'restart_required', 'unverified', 'configured', 'ready', 'failed'])
-    : new Set(['active', 'archived', 'restart_required']);
+    : expectedType === 'runtime.restart'
+      ? new Set(['active', 'restart_required', 'unverified', 'ready', 'failed'])
+      : new Set(['active', 'archived', 'restart_required']);
   if (typeof raw.resultingState !== 'string' || !allowed.has(raw.resultingState)) {
     throw new Error('failed to parse company command receipt: response is malformed');
   }

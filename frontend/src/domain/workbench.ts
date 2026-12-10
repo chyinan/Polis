@@ -372,7 +372,7 @@ export type MissionCommandReceipt = Readonly<{
   resultingState: MissionCommandResultState;
 }>;
 
-export type CompanyCommandType = 'company.create' | 'company.update' | 'company.archive' | 'runtime.settings.update' | 'notification.route.update';
+export type CompanyCommandType = 'company.create' | 'company.update' | 'company.archive' | 'runtime.settings.update' | 'notification.route.update' | 'runtime.restart';
 
 export type CompanyCommandResultState = 'active' | 'archived' | 'restart_required' | 'unverified' | 'configured' | 'ready' | 'failed';
 
@@ -609,6 +609,21 @@ export type ActivityEvent = Readonly<{
   metadata: Readonly<Record<string, string>>;
 }>;
 
+export type PeriodicSummaryItem = Readonly<{
+  title: string;
+  detail: string;
+}>;
+
+export type PeriodicSummaryView = Readonly<{
+  headline: string;
+  windowStart: string;
+  windowEnd: string;
+  completed: ReadonlyArray<PeriodicSummaryItem>;
+  inProgress: ReadonlyArray<PeriodicSummaryItem>;
+  collaboration: ReadonlyArray<PeriodicSummaryItem>;
+  attention: ReadonlyArray<PeriodicSummaryItem>;
+}>;
+
 export type CompanyOverviewView = Readonly<{
   meta: ViewMeta;
   company: Readonly<{
@@ -632,6 +647,7 @@ export type CompanyOverviewView = Readonly<{
   resources: ResourceSummary;
   attention: ReadonlyArray<AttentionItem>;
   recentActivity: ReadonlyArray<ActivityEvent>;
+  summary?: PeriodicSummaryView;
 }>;
 
 export type ActivityView = Readonly<{

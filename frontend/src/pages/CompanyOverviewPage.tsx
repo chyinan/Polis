@@ -3,7 +3,7 @@
 import {ArrowRight, CircleAlert, CircleCheck, Coins, FileCheck2, Flag, Hand, ListChecks, Play, Radio, Square, UsersRound, Wrench, type LucideIcon} from 'lucide-react';
 import {useRef, useState, type FormEvent} from 'react';
 import {Link} from 'react-router-dom';
-import type {ActivityEvent, ArtifactSummary, CompanyOverviewView, EmployeeSummary} from '../domain/workbench';
+import type {ActivityEvent, ArtifactSummary, CompanyOverviewView, EmployeeSummary, PeriodicSummaryView} from '../domain/workbench';
 import {formatEntityId, formatEventTime, getActivityPresentation} from '../domain/activity-presentation';
 import {toNumber} from '../domain/workbench-metrics';
 import {knownText, labelActivityText, labelDisplayValue, labelFreshness, labelRole} from '../domain/display-labels';
@@ -78,6 +78,7 @@ export function CompanyOverviewPage({api, companyId}: CompanyOverviewPageProps) 
       <h1 className={styles.srOnly}>公司总览</h1>
       <Hero api={api} companyId={companyId} overview={overview} />
       <KpiStrip overview={overview} />
+      {overview.summary === undefined ? null : <SummaryPanel summary={overview.summary} />}
       <div className={styles.mainGrid}>
         <ActivityPanel companyId={companyId} employees={employees} events={overview.recentActivity} />
         <TeamPanel companyId={companyId} employees={overview.employees} working={toNumber(overview.team.working)} />
@@ -250,6 +251,36 @@ function MissionControls({api, companyId, mission}: Readonly<{api: WorkbenchApi;
 }
 
 /* ---- KPIs ---------------------------------------------------------------------- */
+
+const SUMMARY_GROUPS: ReadonlyArray<Readonly<{key: 'completed' | 'inProgress' | 'collaboration' | 'attention'; label: string}>> = [
+  {key: 'completed', label: '已完成'},
+  {key: 'inProgress', label: '进行中'},
+  {key: 'collaboration', label: '协作'},
+  {key: 'attention', label: '需要关注'},
+];
+
+const SUMMARY_ITEM_LIMIT = 5;
+
+/** A human-readable digest of recent progress, grouped by what the reader needs to know. */
+function SummaryPanel({summary}: Readonly<{summary: PeriodicSummaryView}>) {
+  return (
+    <section aria-label="定期总结" data-od-id="periodic-summary">
+      <h2>定期总结</h2>
+      <p>{summary.headline}</p>
+      <div style={{display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))'}}>
+        {SUMMARY_GROUPS.map(group => {
+          const items = summary[group.key].slice(0, SUMMARY_ITEM_LIMIT);
+          return (
+            <div data-summary-group={group.key} key={group.key}>
+              <h3>{group.label}</h3>
+              {items.length === 0 ? <p>暂无</p> : <ul>{items.map((item, index) => <li key={`${item.title}-${index}`}><strong>{item.title}</strong> <span>{item.detail}</span></li>)}</ul>}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 function KpiStrip({overview}: Readonly<{overview: CompanyOverviewView}>) {
   const working = toNumber(overview.team.working);

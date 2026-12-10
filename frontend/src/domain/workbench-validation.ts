@@ -25,6 +25,7 @@ import type {
   ContractRevisionSummary,
   EmployeeSummary,
   ObligationSummary,
+  PeriodicSummaryView,
   ResourceSummary,
   StatusKey,
   StatusTone,
@@ -771,6 +772,21 @@ export function validateActivityView(value: unknown, companyId: string): Validat
   return {success: true, value: value as ActivityView};
 }
 
+function isSummaryItems(value: unknown): boolean {
+  return Array.isArray(value) && value.every(item => isRecord(item) && typeof item.title === 'string' && typeof item.detail === 'string');
+}
+
+export function isPeriodicSummary(value: unknown): value is PeriodicSummaryView {
+  return isRecord(value)
+    && typeof value.headline === 'string'
+    && typeof value.windowStart === 'string'
+    && typeof value.windowEnd === 'string'
+    && isSummaryItems(value.completed)
+    && isSummaryItems(value.inProgress)
+    && isSummaryItems(value.collaboration)
+    && isSummaryItems(value.attention);
+}
+
 export function validateCompanyOverview(value: unknown, companyId: string): ValidationResult<CompanyOverviewView> {
   if (!isRecord(value)) {
     return {success: false, issues: [{path: '', message: 'company overview response is not an object'}]};
@@ -841,6 +857,9 @@ export function validateCompanyOverview(value: unknown, companyId: string): Vali
         issues.push({path: `attention.${index}`, message: 'attention item contains an unknown or malformed field'});
       }
     });
+  }
+  if (value.summary !== undefined && !isPeriodicSummary(value.summary)) {
+    issues.push({path: 'summary', message: 'summary is malformed'});
   }
   if (!Array.isArray(value.recentActivity)) {
     issues.push({path: 'recentActivity', message: 'recentActivity must be an array'});

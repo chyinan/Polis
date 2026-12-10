@@ -29,7 +29,7 @@ import type {
   MCPToolCallReceiptView,
 } from '../domain/workbench';
 import {validateActivityView, validateCompanyOverview, validationMessage} from '../domain/workbench-validation';
-import {assertCompanyScope, CommandApiError, isValidActivityLimit, isValidOpaqueCursor, type ActivityEventListener, type ActivityQueryOptions, type ActivityStreamOptions, type ActivityStreamStatusListener, type CompanyScopeOptions, type CreateMissionOptions, type CreateOperatorInstructionOptions, type MissionCommandOptions, type OperatorInstructionQueryOptions, type UpdateRuntimeSettingsOptions, type WorkbenchApi} from './workbench-api';
+import {assertCompanyScope, CommandApiError, isValidActivityLimit, isValidOpaqueCursor, type ActivityEventListener, type ActivityQueryOptions, type ActivityStreamOptions, type ActivityStreamStatusListener, type CompanyScopeOptions, type CreateMissionOptions, type CreateOperatorInstructionOptions, type MissionCommandOptions, type OperatorInstructionQueryOptions, type RestartRuntimeOptions, type UpdateRuntimeSettingsOptions, type WorkbenchApi} from './workbench-api';
 
 export const FIXTURE_COMPANY_ID = 'r03a-t2-company-1789221294871371900';
 
@@ -428,6 +428,10 @@ export class FixtureWorkbenchApi implements WorkbenchApi {
   }
 
   async updateRuntimeSettings(_options: UpdateRuntimeSettingsOptions): Promise<CompanyCommandReceipt> {
+    throw new CommandApiError('SIMULATED_MODE', 409, 'commands are unavailable in fixture mode');
+  }
+
+  async restartRuntime(_options: RestartRuntimeOptions): Promise<CompanyCommandReceipt> {
     throw new CommandApiError('SIMULATED_MODE', 409, 'commands are unavailable in fixture mode');
   }
 

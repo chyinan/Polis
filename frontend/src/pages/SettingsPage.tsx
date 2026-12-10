@@ -4,7 +4,7 @@ import {useEffect, useState, type ReactNode} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {Archive, Bot, Brain, Check, Cpu, Database, FlaskConical, Globe, HardDrive, KeyRound, Radio, Sparkles, SquareTerminal, TriangleAlert, type LucideIcon} from 'lucide-react';
 import type {WorkbenchApi} from '../data/workbench-api';
-import {useArchiveCompany, useCapabilityCatalog, useCodexModelCatalog, useCompanyList, useCompanyOverview, useRuntimeSettings, useUpdateCompany, useUpdateRuntimeSettings} from '../data/workbench-query';
+import {useArchiveCompany, useCapabilityCatalog, useCodexModelCatalog, useCompanyList, useCompanyOverview, useRestartRuntime, useRuntimeSettings, useUpdateCompany, useUpdateRuntimeSettings} from '../data/workbench-query';
 import type {CompanySummaryView, RuntimeReadiness, RuntimeSettingsView, ViewMeta} from '../domain/workbench';
 import {labelDataMode, labelDisplayValue, labelErrorMessage, labelFreshness} from '../domain/display-labels';
 import {employeeInitial} from '../domain/employee-presentation';
@@ -173,6 +173,7 @@ function isReady(value: RuntimeReadiness): boolean {
 
 function RuntimeSettings({api, runtime}: Readonly<{api: WorkbenchApi; runtime: RuntimeSettingsView}>) {
   const update = useUpdateRuntimeSettings(api);
+  const restart = useRestartRuntime(api);
   const [provider, setProvider] = useState(runtime.provider);
   const [model, setModel] = useState(runtime.model);
   const [effort, setEffort] = useState(runtime.effort);
@@ -290,6 +291,14 @@ function RuntimeSettings({api, runtime}: Readonly<{api: WorkbenchApi; runtime: R
     }
   }
 
+  async function restartRuntime(): Promise<void> {
+    try {
+      await restart.mutateAsync({companyId: runtime.companyId, requestId: `runtime-restart-${runtime.companyId}-${Date.now()}`});
+    } catch {
+      // The mutation's error state is rendered below.
+    }
+  }
+
   const services: ReadonlyArray<Readonly<{label: string; status: RuntimeReadiness; icon: LucideIcon; value?: string}>> = [
     {label: '模型认证', status: runtime.authReadiness, icon: KeyRound, value: runtime.provider === 'opencode' ? '由 OpenCode 管理' : undefined},
     {label: 'PostgreSQL', status: runtime.postgresqlStatus, icon: Database},
@@ -315,6 +324,12 @@ function RuntimeSettings({api, runtime}: Readonly<{api: WorkbenchApi; runtime: R
         <div><strong>{service.label}</strong><span>{service.value ?? labelDisplayValue(service.status)}</span></div>
       </div>)}
     </div>
+
+    <Panel meta="会停止当前所有员工会话，并按已保存的设置重新拉起" title="运行时控制">
+      <button className={shared.textButton} disabled={restart.isPending || update.isPending} onClick={() => { void restartRuntime(); }} type="button">{restart.isPending ? '正在重启运行时…' : '一键重启运行时'}</button>
+      {restart.isError ? <p className={shared.formError} role="alert">重启失败：{labelErrorMessage(restart.error.message)}</p> : null}
+      {restart.isSuccess ? <p className={styles.savedNote} role="status"><Check aria-hidden="true" size={14} />{restart.data.resultingState === 'failed' ? '已重启，但运行时仍不可用，请检查模型配置。' : restart.data.resultingState === 'unverified' ? '已提交重启，当前运行时不支持校验结果。' : '运行时已重启。'}</p> : null}
+    </Panel>
 
     <Panel title="模型提供方">
       <div aria-label="模型提供方" className={styles.providerGrid} role="radiogroup">

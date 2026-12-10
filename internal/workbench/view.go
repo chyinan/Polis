@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	viewSchemaVersion = 3
+	viewSchemaVersion = 4
 	maxActivityLimit  = 100
 )
 
@@ -305,6 +305,7 @@ type CompanyOverviewView struct {
 	Resources      ResourceSummary     `json:"resources"`
 	Attention      []AttentionItem     `json:"attention"`
 	RecentActivity []ActivityEvent     `json:"recentActivity"`
+	Summary        PeriodicSummary     `json:"summary"`
 }
 
 type CompanyView struct {

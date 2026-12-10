@@ -2,7 +2,7 @@
 
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useRef, useState} from 'react';
-import type {CompanyDraftOptions, ConfigureNotificationRouteOptions, CreateMissionOptions, CreateOperatorInstructionOptions, DescribeVisibleToolOptions, DispatchNotificationsOptions, GetMCPToolCallReceiptOptions, ImportSkillDocumentOptions, ImportSkillLibraryOptions, ImportSkillOptions, ListMCPToolCallQualificationsOptions, ListMCPToolCallReceiptsOptions, ListVisibleResourcesOptions, ListVisibleSkillsOptions, ListVisibleToolsOptions, LoadSkillOptions, MissionCommandOptions, QualifyMCPOptions, ReadSkillReferenceOptions, RegisterMCPOptions, SkillRevisionStatusOptions, TestNotificationOptions, UpdateCompanyOptions, ArchiveCompanyOptions, UpdateRuntimeSettingsOptions, UpsertCapabilityBindingOptions, UpsertMCPToolCallQualificationOptions, WorkbenchApi} from './workbench-api';
+import type {CompanyDraftOptions, ConfigureNotificationRouteOptions, CreateMissionOptions, CreateOperatorInstructionOptions, DescribeVisibleToolOptions, DispatchNotificationsOptions, GetMCPToolCallReceiptOptions, ImportSkillDocumentOptions, ImportSkillLibraryOptions, ImportSkillOptions, ListMCPToolCallQualificationsOptions, ListMCPToolCallReceiptsOptions, ListVisibleResourcesOptions, ListVisibleSkillsOptions, ListVisibleToolsOptions, LoadSkillOptions, MissionCommandOptions, QualifyMCPOptions, ReadSkillReferenceOptions, RegisterMCPOptions, SkillRevisionStatusOptions, TestNotificationOptions, UpdateCompanyOptions, ArchiveCompanyOptions, RestartRuntimeOptions, UpdateRuntimeSettingsOptions, UpsertCapabilityBindingOptions, UpsertMCPToolCallQualificationOptions, WorkbenchApi} from './workbench-api';
 import type {ActivityStreamStatus} from './workbench-api';
 
 export function useCompanyOverview(api: WorkbenchApi, companyId: string) {
@@ -287,6 +287,20 @@ export function useUpdateRuntimeSettings(api: WorkbenchApi) {
       await Promise.all([
         queryClient.invalidateQueries({queryKey: ['workbench', api.mode, 'runtime-settings', options.companyId]}),
         queryClient.invalidateQueries({queryKey: ['workbench', api.mode, 'employee-models', options.companyId]}),
+      ]);
+    },
+  });
+}
+
+export function useRestartRuntime(api: WorkbenchApi) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (options: RestartRuntimeOptions) => api.restartRuntime(options),
+    onSuccess: async (_receipt, options) => {
+      await Promise.all([
+        queryClient.invalidateQueries({queryKey: ['workbench', api.mode, 'runtime-settings', options.companyId]}),
+        queryClient.invalidateQueries({queryKey: ['workbench', api.mode, 'company-overview', options.companyId]}),
+        queryClient.invalidateQueries({queryKey: ['workbench', api.mode, 'operations', options.companyId]}),
       ]);
     },
   });
