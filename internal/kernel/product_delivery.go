@@ -127,6 +127,7 @@ func (k *Kernel) txSubmitTaskDelivery(ctx context.Context, b Binding, w Task, ke
 		return Receipt{}, ProductDeliveryResult{}, productDeliveryPhaseError{phase: "staging", err: err}
 	}
 
+	var delegatorInbox peerInboxAddress
 	receipt, err := k.TXWrite(ctx, b.scope, &b, key, "task.delivery", struct {
 		TaskID     string
 		Generation int64
@@ -225,6 +226,11 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, b.scope.company, task.ID, artifactID, c
 		if err = k.handleManagerSubmission(ctx, tx, b.scope, task, content); err != nil {
 			return Receipt{}, err
 		}
+		// A delegated child tells its delegator in the same transaction.
+		delegatorInbox = peerInboxAddress{}
+		if delegatorInbox, err = k.notifyDelegator(ctx, tx, b.scope, task); err != nil {
+			return Receipt{}, err
+		}
 		return Receipt{ID: artifactID, Status: "candidate"}, nil
 	})
 	if err != nil {
@@ -232,6 +238,9 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, b.scope.company, task.ID, artifactID, c
 	}
 	if receipt.Status == "review_required" {
 		return receipt, ProductDeliveryResult{}, errPeerChangePending
+	}
+	if delegatorInbox != (peerInboxAddress{}) {
+		k.peerWaiters.notify(delegatorInbox)
 	}
 	if err = invokeProductDeliveryFault(fault, productDeliveryAfterCommit); err != nil {
 		return receipt, ProductDeliveryResult{}, productDeliveryPhaseError{phase: "response", err: err}
