@@ -385,7 +385,7 @@ FROM events WHERE company_id=$1 AND kind='task.handoff.revise' AND payload->>'so
 						return err
 					}
 					if repeated {
-						if err = closeEvolutionWork(ctx, tx, s, caseID, t.Mission, "failed", choice.Instructions); err != nil {
+						if err = closeEvolutionWorkFor(ctx, tx, s, caseID, t.Mission, "failed", choice.Instructions, "review_repeated"); err != nil {
 							return err
 						}
 						err = evolutionCooldown(ctx, tx, s.company, "review_repeated")

@@ -221,7 +221,22 @@ func evolutionCloseAllowed(caseStatus string, passed bool) bool {
 	return !((caseStatus == "candidate" || caseStatus == "approved") && passed)
 }
 
+// evolutionCloseAllowedFor extends evolutionCloseAllowed with the close reason.
+// A supervisor that rejects the very same candidate twice (review_repeated)
+// has explicitly discarded it, so the passed-candidate guard must not keep the
+// case and mission alive: nothing would ever re-dispatch the review.
+func evolutionCloseAllowedFor(caseStatus string, passed bool, reason string) bool {
+	if reason == "review_repeated" {
+		return true
+	}
+	return evolutionCloseAllowed(caseStatus, passed)
+}
+
 func closeEvolutionWork(ctx context.Context, tx pgx.Tx, s Scope, caseID, mission, status, summary string) error {
+	return closeEvolutionWorkFor(ctx, tx, s, caseID, mission, status, summary, "")
+}
+
+func closeEvolutionWorkFor(ctx context.Context, tx pgx.Tx, s Scope, caseID, mission, status, summary, reason string) error {
 	if status == "failed" {
 		var caseStatus string
 		var passed bool
@@ -229,7 +244,7 @@ func closeEvolutionWork(ctx context.Context, tx pgx.Tx, s Scope, caseID, mission
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err == nil && !evolutionCloseAllowed(caseStatus, passed) {
+		if err == nil && !evolutionCloseAllowedFor(caseStatus, passed, reason) {
 			return appendEvent(ctx, tx, s, "maintenance.evolution.close_skipped", Receipt{ID: caseID, Status: caseStatus})
 		}
 	}
@@ -237,7 +252,7 @@ func closeEvolutionWork(ctx context.Context, tx pgx.Tx, s Scope, caseID, mission
 	if status == "no_change" {
 		missionState, taskState, event = "succeeded", "completed", "mission.succeeded"
 	}
-	_, err := tx.Exec(ctx, `UPDATE maintenance_cases SET status=$3,inspection_summary=$4,updated_at=now() WHERE company_id=$1 AND id=$2 AND is_evolution`, s.company, caseID, status, summary)
+	_, err := tx.Exec(ctx, `UPDATE maintenance_cases SET status=$3,inspection_summary=$4,passed=CASE WHEN $5 THEN false ELSE passed END,updated_at=now() WHERE company_id=$1 AND id=$2 AND is_evolution`, s.company, caseID, status, summary, reason == "review_repeated")
 	if err != nil {
 		return err
 	}
