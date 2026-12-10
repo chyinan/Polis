@@ -68,7 +68,7 @@ WHERE company_id=$1 AND mission_id=$2 AND state='blocked' AND position($3 in flo
 				return true, appendEvent(ctx, tx, s, "maintenance.evolution.retry_blocked", Receipt{ID: caseID, Status: "retry"})
 			}
 			if most > evolutionBlockedRetryLimit {
-				summary = evolutionBlockedSummary(most, evolutionBlockedRetryLimit)
+				summary = evolutionBlockedSummaryWithCause(most, evolutionBlockedRetryLimit, evolutionBlockedCauses(ctx, tx, s, mission))
 			}
 		}
 	}
