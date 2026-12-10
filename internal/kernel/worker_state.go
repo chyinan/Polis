@@ -595,8 +595,8 @@ func (k *Kernel) TXReplaceAtRevision(ctx context.Context, b Binding, key, expect
 }
 
 func (k *Kernel) txReplace(ctx context.Context, b Binding, key, expected string, expectedRevision int64, content string, requireRevision bool) (Receipt, int64, error) {
-	if len(content) > 4096 {
-		return Receipt{}, 0, core.ContentTooLargeError{Bytes: len(content), Limit: 4096}
+	if err := core.ValidateContentSize(content); err != nil {
+		return Receipt{}, 0, err
 	}
 	if len(content) == 0 {
 		return Receipt{}, 0, core.TooLarge

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"log/slog"
+	"polis/internal/core"
 	"polis/internal/organization"
 	"strings"
 	"time"
@@ -113,7 +114,7 @@ func (k *Kernel) routeBoss(ctx context.Context, b qqBinding, id, body string, ro
 	}
 	kind, target, response := "", "", qqHelp
 	switch {
-	case len(body) > 4096:
+	case len(body) > core.MaxContent:
 		response = "请把任务拆成较短的消息。"
 	case body == "帮助" || body == "/help":
 	case body == "状态" || body == "/status":

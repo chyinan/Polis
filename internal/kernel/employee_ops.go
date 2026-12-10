@@ -486,7 +486,7 @@ ORDER BY o.id LIMIT 1`, b.scope.company, task, b.employee, mission).Scan(&c.Pend
 		if e != nil {
 			return Receipt{}, e
 		}
-		if len(raw) > 4096 {
+		if len(raw) > core.MaxContent {
 			return Receipt{}, core.TooLarge
 		}
 		id := newID()

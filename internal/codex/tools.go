@@ -1,7 +1,11 @@
 // pattern: Functional Core
 package codex
 
-import "sort"
+import (
+	"sort"
+
+	"polis/internal/core"
+)
 
 func Tools() []any {
 	definitions := []struct {
@@ -11,7 +15,7 @@ func Tools() []any {
 		{"work_current", "Read your authoritative task, responsibility and neutral handover context.", map[string]any{}},
 		{"context_read", "Read approved context, facts and decisions.", map[string]any{}},
 		{"workspace_read", "Read the sole allowed file formatter.go and its current digest.", map[string]any{}},
-		{"workspace_replace", "Replace formatter.go with complete content using its expected digest. Only pure formatting functions and unaliased math/strconv imports are allowed; no init, globals or test-lifecycle hooks. No other file path is accepted.", map[string]any{"expected_digest": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": 4096}}},
+		{"workspace_replace", "Replace formatter.go with complete content using its expected digest. Only pure formatting functions and unaliased math/strconv imports are allowed; no init, globals or test-lifecycle hooks. No other file path is accepted.", map[string]any{"expected_digest": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": core.MaxContent}}},
 		{"workspace_check", "Compile and run the frozen task checks against the current file; returns an evidence receipt.", map[string]any{}},
 		{"work_checkpoint", "Persist a progress or qualified checkpoint. Progress checkpoints may record incomplete work with failed check evidence; qualified checkpoints require passed check evidence and are eligible for final artifact submission.", checkpointProperties()},
 		{"artifact_submit", "Submit the current fixed file as a candidate. Independent acceptance is performed by the controller, not you.", map[string]any{}},
@@ -50,7 +54,7 @@ func ProductEmployeeTools() []any {
 		{"workspace_replace", "Replace the full content of the current authorized Task workspace using its expected digest and revision. The current worker session is the only writer; stale digest or revision returns a conflict and success returns the persisted receipt and new revision.", map[string]any{
 			"expected_digest":   map[string]any{"type": "string", "minLength": 64, "maxLength": 64},
 			"expected_revision": map[string]any{"type": "integer", "minimum": 1},
-			"content":           map[string]any{"type": "string", "minLength": 1, "maxLength": 4096},
+			"content":           map[string]any{"type": "string", "minLength": 1, "maxLength": core.MaxContent},
 		}},
 		{"workspace_check", "Validate the current authorized Task workspace against the public acceptance contract bound to this Task. A PASS receipt proves only that the current workspace meets the public criteria; use task_submit to explicitly deliver it. Returns structured PASS, FAIL, VALIDATION_NOT_CONFIGURED, VALIDATOR_UNAVAILABLE or INFRASTRUCTURE_ERROR feedback.", nil},
 		{"work_checkpoint", "Persist progress or qualified state for the current Task. For a qualified checkpoint, use rejected: [] when no evidence was rejected and set evidence_refs to one or more typed {receipt_id, proves} objects for current workspace_check PASS receipts. task_submit deterministically creates the final qualified checkpoint; progress checkpoints require next_action.", productCheckpointProperties()},
@@ -110,11 +114,11 @@ func PeerBackendTools() []any {
 		{"work_current", "Read your backend task, v1 starting contract, assigned peer task, and observable tool-call budget.", nil},
 		{"context_read", "Read the approved v1 task context and observable tool-call budget only.", nil},
 		{"workspace_read", "Read the backend workspace and current digest.", nil},
-		{"workspace_replace", "Replace your own backend workspace using its expected digest.", map[string]any{"expected_digest": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": 4096}}},
+		{"workspace_replace", "Replace your own backend workspace using its expected digest.", map[string]any{"expected_digest": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": core.MaxContent}}},
 		{"contract_propose", "Propose the next contract revision for the peer task.", map[string]any{"endpoint": map[string]any{"type": "string", "maxLength": 512}, "schema": map[string]any{"type": "string", "maxLength": 2048}}},
 		{"contract_accept", "Accept a contract revision you proposed.", map[string]any{"revision_id": map[string]any{"type": "string"}}},
 		{"contract_read", "Read an exact contract revision by its persisted id.", map[string]any{"revision_id": map[string]any{"type": "string"}}},
-		{"collab_send", "Send a direct actionable collaboration message to the peer employee's current peer task. Use the explicit employee ID and task ID returned by work_current; to_task is not accepted.", map[string]any{"to_employee_id": map[string]any{"type": "string"}, "to_task_id": map[string]any{"type": "string"}, "contract_revision_id": map[string]any{"type": "string"}, "body": map[string]any{"type": "string", "maxLength": 4096}, "actionable": map[string]any{"type": "boolean"}}},
+		{"collab_send", "Send a direct actionable collaboration message to the peer employee's current peer task. Use the explicit employee ID and task ID returned by work_current; to_task is not accepted.", map[string]any{"to_employee_id": map[string]any{"type": "string"}, "to_task_id": map[string]any{"type": "string"}, "contract_revision_id": map[string]any{"type": "string"}, "body": map[string]any{"type": "string", "maxLength": core.MaxContent}, "actionable": map[string]any{"type": "boolean"}}},
 		{"workspace_check", "Run the mediated peer candidate check and receive an evidence receipt.", nil},
 		{"work_checkpoint", "Persist a progress or qualified peer checkpoint. Progress checkpoints preserve incomplete work; qualified checkpoints require passed check evidence and are eligible for final artifact submission.", checkpointProperties()},
 		{"artifact_submit", "Submit your checked backend candidate.", nil},
@@ -130,7 +134,7 @@ func PeerFrontendTools() []any {
 		{"contract_read", "Read an exact contract revision by its persisted id.", map[string]any{"revision_id": map[string]any{"type": "string"}}},
 		{"collab_ack", "Acknowledge an observed peer message without resolving its obligation.", map[string]any{"message_id": map[string]any{"type": "string"}}},
 		{"collab_apply", "Record that an already-persisted workspace change applied the current peer obligation. Use obligation_id, contract_revision_id and the current workspace_revision. evidence_refs[] accepts receipt IDs only from workspace.replace, workspace.check or a successful collab.apply; do not pass progress-checkpoint receipts, object IDs, message/contract/workspace IDs or prose. Each reference must belong to this worker/session and the current workspace; include a workspace.replace receipt proving the change. This tool does not write the workspace or accept source content.", map[string]any{"obligation_id": map[string]any{"type": "string"}, "contract_revision_id": map[string]any{"type": "string"}, "workspace_revision": map[string]any{"type": "integer", "minimum": 1}, "evidence_refs": stringArray()}},
-		{"workspace_replace", "Replace your own frontend workspace using its expected digest.", map[string]any{"expected_digest": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": 4096}}},
+		{"workspace_replace", "Replace your own frontend workspace using its expected digest.", map[string]any{"expected_digest": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": core.MaxContent}}},
 		{"workspace_check", "Run the mediated peer candidate check and receive an evidence receipt.", nil},
 		{"work_checkpoint", "Persist a progress or qualified peer checkpoint. Progress checkpoints preserve incomplete work; qualified checkpoints require passed check evidence and are eligible for final artifact submission.", checkpointProperties()},
 		{"artifact_submit", "Submit your checked frontend candidate.", nil},

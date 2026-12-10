@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"polis/internal/core"
 	"polis/internal/fixture"
 	"time"
 )
@@ -36,7 +37,7 @@ func (v Verifier) Check(content, phase string) (Report, error) {
 	if phase != "single" && phase != "full" {
 		return Report{}, errors.New("unknown verifier phase")
 	}
-	if len(content) > 4096 {
+	if len(content) > core.MaxContent {
 		return Report{}, errors.New("candidate too large")
 	}
 	digest := sha256.Sum256([]byte(content))

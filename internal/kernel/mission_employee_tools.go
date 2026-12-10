@@ -22,7 +22,7 @@ func (t EmployeeTools) callMissionTool(ctx context.Context, name, key string, ra
 	switch name {
 	case "instruction_reply":
 		var a struct{ ID, Reply string }
-		if strictArgs(raw, &a) != nil || strings.TrimSpace(a.Reply) == "" || len(a.Reply) > 4096 {
+		if strictArgs(raw, &a) != nil || strings.TrimSpace(a.Reply) == "" || len(a.Reply) > core.MaxContent {
 			return ToolResult{}, core.Malformed
 		}
 		receipt, err := k.TXWrite(ctx, b.scope, &b, key, "operator.instruction.received", a, func(tx pgx.Tx) (Receipt, error) {
