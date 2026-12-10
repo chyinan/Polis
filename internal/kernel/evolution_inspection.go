@@ -21,7 +21,8 @@ func prepareEvolutionDispatch(ctx context.Context, tx pgx.Tx, s Scope, state Evo
 	var caseID, mission, employee string
 	var blocked bool
 	err := tx.QueryRow(ctx, `SELECT c.id,c.mission_id,c.employee_id,
-c.auto_attempt_status='failed' OR EXISTS(SELECT 1 FROM tasks t WHERE t.company_id=c.company_id AND t.mission_id=c.mission_id AND t.state='blocked')
+(c.auto_attempt_status='failed' OR EXISTS(SELECT 1 FROM tasks t WHERE t.company_id=c.company_id AND t.mission_id=c.mission_id AND t.state='blocked'))
+AND NOT (c.status IN ('candidate','approved') AND c.passed)
 FROM maintenance_cases c JOIN missions m ON m.company_id=c.company_id AND m.id=c.mission_id
 WHERE c.company_id=$1 AND c.is_evolution AND m.state='active' AND c.auto_attempt_status<>'claimed'
 AND NOT EXISTS (SELECT 1 FROM worker_sessions w JOIN tasks t ON t.company_id=w.company_id AND t.id=w.task_id
@@ -110,7 +111,25 @@ func evolutionInspectionBrief(previous string) string {
 	return description
 }
 
+// evolutionCloseAllowed reports whether a failed close may discard the case.
+// A candidate that already passed verification must survive a worker fault so
+// it can still reach review instead of being cancelled with the mission.
+func evolutionCloseAllowed(caseStatus string, passed bool) bool {
+	return !((caseStatus == "candidate" || caseStatus == "approved") && passed)
+}
+
 func closeEvolutionWork(ctx context.Context, tx pgx.Tx, s Scope, caseID, mission, status, summary string) error {
+	if status == "failed" {
+		var caseStatus string
+		var passed bool
+		err := tx.QueryRow(ctx, `SELECT status,passed FROM maintenance_cases WHERE company_id=$1 AND id=$2 AND is_evolution`, s.company, caseID).Scan(&caseStatus, &passed)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && !evolutionCloseAllowed(caseStatus, passed) {
+			return appendEvent(ctx, tx, s, "maintenance.evolution.close_skipped", Receipt{ID: caseID, Status: caseStatus})
+		}
+	}
 	missionState, taskState, event := "cancelled", "cancelled", "mission.cancel"
 	if status == "no_change" {
 		missionState, taskState, event = "succeeded", "completed", "mission.succeeded"

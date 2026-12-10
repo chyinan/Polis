@@ -428,9 +428,11 @@ func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker 
 		usage["native_session_id"] = turn.NativeSessionID
 	}
 	if turnErr != nil {
-		state, outcome = "inconclusive", "transport_failure"
-		if ctx.Err() != nil {
-			outcome = "cancelled"
+		var detail map[string]any
+		state = "inconclusive"
+		outcome, detail = classifyTurnFailure(turn, turnErr, ctx.Err())
+		for k, v := range detail {
+			usage[k] = v
 		}
 	} else if turn.State == "completed" {
 		state, outcome = "completed", turn.Outcome
