@@ -139,7 +139,7 @@ func (t EmployeeTools) call(ctx context.Context, name, key string, raw []byte) (
 		return ToolResult{Error: "MAINTENANCE_CHECK_REQUIRED", Detail: "Use repository_verify to submit a tested source candidate."}, nil
 	}
 	switch name {
-	case "instruction_reply", "team_list", "skills_list", "skill_load", "skill_reference", "mcp_list", "mcp_describe", "mcp_call", "peer_send", "peer_receive", "task_delegate":
+	case "instruction_reply", "team_list", "skills_list", "skill_load", "skill_reference", "mcp_list", "mcp_describe", "mcp_call", "peer_send", "peer_receive", "task_delegate", "task_redirect":
 		if !t.ProductSurface || t.ReadOnly {
 			return ToolResult{}, core.Denied
 		}

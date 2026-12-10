@@ -29,10 +29,18 @@ func ProductToolSurface() ToolSurface {
 	return ToolSurfaceFromTools(codex.ProductEmployeeTools())
 }
 
+// ProductToolSurfaceWithRedirect is the delegation surface plus task_redirect:
+// the surface real employees are offered. polis_task_redirect only acts on
+// child tasks the caller delegated itself.
+func ProductToolSurfaceWithRedirect() ToolSurface {
+	return ToolSurfaceFromTools(codex.ProductEmployeeToolsWithRedirect())
+}
+
 // ProductToolSurfaceWithDelegation is the base contract plus task_delegate.
 // NewProductOpenCodeRuntime, NewProductFakeRuntime and cmd/polis's
 // codexRuntimeConfigFromEnvironment hand it to the product worker runtimes
-// so real employees are offered polis_task_delegate.
+// so real employees are offered polis_task_delegate. The redirect-enabled
+// surface is ProductToolSurfaceWithRedirect.
 func ProductToolSurfaceWithDelegation() ToolSurface {
 	return ToolSurfaceFromTools(codex.ProductEmployeeToolsWithDelegation())
 }

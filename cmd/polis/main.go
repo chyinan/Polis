@@ -241,12 +241,12 @@ func buildWorkerAdapter(runtime *kernel.Kernel) (control.WorkerAdapter, error) {
 		transport := os.Getenv("POLIS_PROVIDER_TRANSPORT")
 		var providerRuntime provider.Runtime
 		if transport == "fake" {
-			providerRuntime = provider.NewProductFakeRuntime(provider.FakeRuntimeConfig{Model: os.Getenv("POLIS_PROVIDER_MODEL"), Effort: os.Getenv("POLIS_PROVIDER_EFFORT"), Profile: os.Getenv("POLIS_PROVIDER_PROFILE"), Purpose: os.Getenv("POLIS_PROVIDER_PURPOSE"), ToolCallLimit: envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16), TurnDelay: 100 * time.Millisecond})
+			providerRuntime = provider.NewProductFakeRedirectRuntime(provider.FakeRuntimeConfig{Model: os.Getenv("POLIS_PROVIDER_MODEL"), Effort: os.Getenv("POLIS_PROVIDER_EFFORT"), Profile: os.Getenv("POLIS_PROVIDER_PROFILE"), Purpose: os.Getenv("POLIS_PROVIDER_PURPOSE"), ToolCallLimit: envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16), TurnDelay: 100 * time.Millisecond})
 		} else if transport == "opencode" {
-			providerRuntime = provider.NewProductOpenCodeRuntime(os.Getenv("POLIS_PROVIDER_MODEL"), os.Getenv("POLIS_PROVIDER_EFFORT"), envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16))
+			providerRuntime = provider.NewProductOpenCodeRedirectRuntime(os.Getenv("POLIS_PROVIDER_MODEL"), os.Getenv("POLIS_PROVIDER_EFFORT"), envIntOrDefault("POLIS_PROVIDER_TOOL_CALL_LIMIT", 16))
 		} else if transport == "codex" {
 			config := codexRuntimeConfigFromEnvironment()
-			config.ToolSurface = provider.ProductToolSurfaceWithDelegation()
+			config.ToolSurface = productWorkerToolSurface()
 			if config.RuntimeManifestPath != "" || config.BinarySHA256 != "" || config.HelperSHA256 != "" {
 				bound, err := provider.BindCodexRuntimeConfig(config)
 				if err != nil {

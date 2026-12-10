@@ -58,7 +58,8 @@ func NewOpenCodeRuntime(model, effort string, limit int) *OpenCodeRuntime {
 }
 // NewProductOpenCodeRuntime is the product-worker OpenCode runtime used by
 // cmd/polis: NewOpenCodeRuntime with the delegation-enabled product surface,
-// so real employees are offered polis_task_delegate. Maintenance runtimes are
+// so real employees are offered polis_task_delegate and polis_task_redirect.
+// Maintenance runtimes are
 // derived separately and keep their own tool surfaces.
 func NewProductOpenCodeRuntime(model, effort string, limit int) *OpenCodeRuntime {
 	r := NewOpenCodeRuntime(model, effort, limit)

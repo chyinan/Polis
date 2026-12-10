@@ -186,6 +186,31 @@ func (t EmployeeTools) callMissionTool(ctx context.Context, name, key string, ra
 			k.peerWaiters.notify(inbox)
 		}
 		return ToolResult{Receipt: &receipt}, err
+	case "task_redirect":
+		// Maintenance engineers and plan/review supervisors never redirect.
+		if t.Maintenance != nil {
+			return ToolResult{}, core.Denied
+		}
+		var a struct {
+			TaskID string `json:"task_id"`
+			Goal   string `json:"goal"`
+			Cancel bool   `json:"cancel"`
+		}
+		if err := strictArgs(raw, &a); err != nil {
+			return ToolResult{}, err
+		}
+		if strings.TrimSpace(a.TaskID) == "" {
+			return ToolResult{}, core.Malformed
+		}
+		var inbox peerInboxAddress
+		receipt, err := k.TXWrite(ctx, b.scope, &b, key, "mission.task.redirected", a, func(tx pgx.Tx) (Receipt, error) {
+			inbox = peerInboxAddress{}
+			return k.redirectTask(ctx, tx, b, a.TaskID, a.Goal, a.Cancel, &inbox)
+		})
+		if err == nil && inbox != (peerInboxAddress{}) {
+			k.peerWaiters.notify(inbox)
+		}
+		return ToolResult{Receipt: &receipt}, err
 	case "peer_receive":
 		if err := strictArgs(raw, &struct{}{}); err != nil {
 			return ToolResult{}, err

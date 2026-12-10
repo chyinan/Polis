@@ -226,7 +226,7 @@ func (s *codexSession) Initialize(ctx context.Context, policy codex.TransportPol
 	return s.client.InitializeWithPolicy(ctx, policy)
 }
 func (s *codexSession) StartThread(ctx context.Context, options ThreadStartOptions) (string, error) {
-	return s.startThreadWithInstructions(ctx, options, "You are one Polis product employee. Use only the registered Polis employee tools; do not use shell, web, native sub-agent delegation, external MCP or account tools; use polis_task_delegate to hand a sub-goal to a teammate.")
+	return s.startThreadWithInstructions(ctx, options, "You are one Polis product employee. Use only the registered Polis employee tools; do not use shell, web, native sub-agent delegation, external MCP or account tools; use polis_task_delegate to hand a sub-goal to a teammate; use polis_task_redirect to change or withdraw a sub-goal you delegated yourself (it only acts on your own delegated child tasks).")
 }
 func (s *codexSession) startThreadWithInstructions(ctx context.Context, options ThreadStartOptions, instructions string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.config.TransportPolicy.StartAcknowledgement)
