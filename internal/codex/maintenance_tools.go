@@ -47,6 +47,7 @@ func MaintenanceTaskTools(phase string, exploration bool) []any {
 		{"repository_write", "Create or replace a text file in the assigned checkout. For small changes to existing files use repository_edit.", map[string]any{"path": path, "content": content}},
 		{"repository_edit", "Replace one unique exact text occurrence in an existing file. Use enough surrounding context to identify the edit uniquely.", map[string]any{"path": path, "before": content, "after": content}},
 		{"repository_remove", "Remove one file from the assigned maintenance checkout.", map[string]any{"path": path}},
+		{"repository_exec", "Run one read-only diagnostic command in the assigned checkout. argv is an array, never a shell string. Allowed: git status|log|diff|show|ls-files and go vet|list. Shell metacharacters, absolute or parent paths, and flags that run programs or write files are refused without starting a process. Runs offline with a 30s limit, a 64 KiB output cap and no inherited credentials. It cannot run tests: tests run only through repository_verify.", map[string]any{"argv": map[string]any{"type": "array", "minItems": 1, "maxItems": 32, "items": map[string]any{"type": "string", "maxLength": 1024}}}},
 		{"repository_diff", "Review changes against the pinned base. Large patches return a page of text with nextOffset for the next call.", map[string]any{"offset": offset}},
 		{"repository_verify", "Freeze the changed source and run the configured checks against the base and candidate. This submits a passing candidate and its patch for review.", nil},
 	})...)

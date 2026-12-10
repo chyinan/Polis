@@ -7,10 +7,17 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"polis/internal/core"
 	"polis/internal/maintenance"
+	"polis/internal/runner"
+)
+
+const (
+	repositoryExecTimeout   = 30 * time.Second
+	repositoryExecMaxOutput = 64 << 10
 )
 
 type MaintenanceEmployeeTools struct {
@@ -21,7 +28,7 @@ type MaintenanceEmployeeTools struct {
 
 func isMaintenanceTool(name string) bool {
 	switch name {
-	case "repository_list", "repository_read", "repository_search", "repository_write", "repository_edit", "repository_remove", "repository_diff", "repository_verify", "repository_evidence", "evolution_no_change":
+	case "repository_list", "repository_read", "repository_search", "repository_write", "repository_edit", "repository_remove", "repository_diff", "repository_verify", "repository_exec", "repository_evidence", "evolution_no_change":
 		return true
 	}
 	return false
@@ -189,6 +196,27 @@ func (t EmployeeTools) callMaintenanceTool(ctx context.Context, name, key string
 			return ToolResult{}, core.Malformed
 		}
 		err = engine.Edit(ctx, id, *args.Path, *args.Before, *args.After)
+	case "repository_exec":
+		var args struct{ Argv []string }
+		if err := decodeRepositoryArguments(raw, &args); err != nil {
+			return ToolResult{}, err
+		}
+		if args.Argv == nil {
+			return ToolResult{}, core.Malformed
+		}
+		// A refused command is a structured result and never starts a process.
+		command, policyErr := runner.DefaultCommandPolicy().Command(args.Argv)
+		if policyErr != nil {
+			return ToolResult{Error: "COMMAND_NOT_ALLOWED", Detail: policyErr.Error()}, nil
+		}
+		var execResult runner.ExecResult
+		err = engine.WithTree(ctx, id, func(tree string) error {
+			var runErr error
+			execResult, runErr = runner.RunInDir(ctx, tree, command, repositoryExecTimeout, repositoryExecMaxOutput)
+			return runErr
+		})
+		execResult.Output = maintenanceLogExcerpt(execResult.Output)
+		data = execResult
 	case "repository_verify":
 		if err := decodeRepositoryArguments(raw, &struct{}{}); err != nil {
 			return ToolResult{}, err
