@@ -37,6 +37,7 @@ type EmployeeTools struct {
 	ReadOnly       bool
 	ProductSurface bool
 	Maintenance    *MaintenanceEmployeeTools
+	CommandRoot    string // trusted source directory for command_run; empty keeps the throwaway directory
 }
 
 func strictArgs(raw []byte, v any) error {

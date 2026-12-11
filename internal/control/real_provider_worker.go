@@ -426,7 +426,7 @@ func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker 
 		if maintenanceCommands != nil && !maintenanceCommands[name] {
 			return json.RawMessage(`{"error":"DENIED"}`), false
 		}
-		tools := kernel.EmployeeTools{Kernel: a.kernel, Binding: worker.binding, ProductSurface: true, Maintenance: worker.maintenanceTools}
+		tools := kernel.EmployeeTools{Kernel: a.kernel, Binding: worker.binding, ProductSurface: true, Maintenance: worker.maintenanceTools, CommandRoot: os.Getenv("POLIS_COMMAND_ROOT")}
 		result := tools.Call(ctx, name, callID, raw)
 		encoded, _ := json.Marshal(result)
 		return encoded, false
