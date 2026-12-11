@@ -379,6 +379,12 @@ func (k *Kernel) TXConfirmStopped(ctx context.Context, b Binding, proof runner.S
 	if !proof.For(b.session) {
 		return core.Denied
 	}
+	var terminalInbox peerInboxAddress
+	defer func() {
+		if terminalInbox != (peerInboxAddress{}) {
+			k.peerWaiters.notify(terminalInbox)
+		}
+	}()
 	_, e := k.TXWrite(ctx, b.scope, nil, newID(), "worker.stopped", b.session, func(tx pgx.Tx) (Receipt, error) {
 		if _, e := k.checkSession(ctx, tx, b, false); e != nil {
 			return Receipt{}, e
@@ -413,6 +419,16 @@ func (k *Kernel) TXConfirmStopped(ctx context.Context, b Binding, proof runner.S
 			}
 			if e == nil {
 				nextState, nextNote := nextRetryState(flowNote, marker, note, limit)
+				if nextState == "blocked" {
+					// The delegator would otherwise wait forever for a child that can no longer submit.
+					child, ce := taskRow(ctx, tx, b.scope, b.task)
+					if ce != nil {
+						return Receipt{}, ce
+					}
+					if terminalInbox, ce = k.notifyDelegatorTerminal(ctx, tx, b.scope, child, nextState); ce != nil {
+						return Receipt{}, ce
+					}
+				}
 				if _, e = tx.Exec(ctx, "UPDATE tasks SET state=$3,flow_note=$4 WHERE company_id=$1 AND id=$2 AND state='working'", b.scope.company, b.task, nextState, nextNote); e != nil {
 					return Receipt{}, e
 				}
