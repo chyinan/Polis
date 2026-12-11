@@ -15,6 +15,7 @@ type MissionPeerMessage struct {
 	Sender              string `json:"sender"`
 	Body                string `json:"body"`
 	ChangesRequirements bool   `json:"changes_requirements,omitempty"`
+	Remaining           int    `json:"remaining,omitempty"`
 }
 
 type peerInboxAddress struct{ company, task string }
@@ -96,7 +97,12 @@ func (t EmployeeTools) inlinePeerMessage(ctx context.Context, key string) (*Miss
 	if err != nil || !available {
 		return nil, err
 	}
-	return t.takePeerMessage(ctx, key)
+	msg, err := t.takePeerMessage(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	msg.Remaining = t.remainingPeerMessages(ctx)
+	return msg, nil
 }
 
 func (t EmployeeTools) takePeerMessage(ctx context.Context, key string) (*MissionPeerMessage, error) {
@@ -128,7 +134,7 @@ func (t EmployeeTools) receivePeerMessage(ctx context.Context, key string) (Tool
 	for {
 		msg, err := t.takePeerMessage(ctx, key)
 		if err == nil {
-			return ToolResult{Receipt: &Receipt{ID: msg.ID, Status: "acknowledged"}, Data: msg}, nil
+			return ToolResult{Receipt: &Receipt{ID: msg.ID, Status: "acknowledged"}, Data: peerReceiveData(msg, t.remainingPeerMessages(ctx))}, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return ToolResult{}, err
@@ -137,7 +143,7 @@ func (t EmployeeTools) receivePeerMessage(ctx context.Context, key string) (Tool
 		case <-ctx.Done():
 			return ToolResult{}, ctx.Err()
 		case <-timer.C:
-			return ToolResult{Data: map[string]string{"status": "empty"}}, nil
+			return ToolResult{Data: peerReceiveData(nil, 0)}, nil
 		case <-wake:
 		}
 	}
