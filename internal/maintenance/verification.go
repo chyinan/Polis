@@ -498,7 +498,15 @@ func (l *verificationLog) withFailureSummary(output string) string {
 	return summary.String() + output
 }
 
-func (e Engine) runSnapshot(ctx context.Context, host, image, revision string) (result VerificationRun, runError error) {
+func (e Engine) runSnapshot(ctx context.Context, host, image, revision string) (VerificationRun, error) {
+	return e.runSnapshotIn(ctx, host, image, revision, "")
+}
+
+// runSnapshotIn runs the profile command with dir, a validated slash-separated
+// path relative to the snapshot root, as the container working directory.
+func (e Engine) runSnapshotIn(ctx context.Context, host, image, revision, dir string) (result VerificationRun, runError error) {
+	// dir is entered by the container script after extraction; the working
+	// directory of the container itself stays the snapshot root.
 	result = VerificationRun{ExitCode: -1}
 	timeout := e.Verification.Timeout
 	if timeout <= 0 || timeout > 15*time.Minute {
@@ -525,12 +533,7 @@ func (e Engine) runSnapshot(ctx context.Context, host, image, revision string) (
 	name := "polis-verify-" + uniqueSuffix()
 	// No host directories, sockets or credentials enter the container. The
 	// source and build cache exist only in resource-bounded tmpfs mounts.
-	args := []string{"run", "--interactive", "--name", name, "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534",
-		"--pids-limit=256", "--memory=2g", "--memory-swap=2g", "--cpus=2", "--log-driver=none",
-		"--tmpfs", "/workspace:rw,nosuid,nodev,exec,size=768m,mode=1777", "--tmpfs", "/tmp:rw,nosuid,nodev,exec,size=1g,mode=1777", "--workdir=/workspace",
-		"--env=HOME=/tmp", "--env=GOCACHE=/tmp/go-cache", "--env=GOTOOLCHAIN=local", "--env=GOPROXY=off", "--env=GOSUMDB=off", "--entrypoint=/bin/sh", image,
-		"-c", `tar -xf - || exit 124; exec timeout -k 3s "$@" </dev/null`, "polis-verifier", fmt.Sprintf("%ds", max(1, int(timeout.Seconds())))}
-	args = append(args, e.Verification.Command...)
+	args := snapshotRunArgs(name, image, timeout, dir, e.Verification.Command)
 	cmd := dockerAt(ctx, host, args...)
 	cmd.WaitDelay = 2 * time.Second
 	command := e.Verification.Command

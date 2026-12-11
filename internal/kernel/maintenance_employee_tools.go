@@ -71,6 +71,20 @@ func (t EmployeeTools) callMaintenanceTool(ctx context.Context, name, key string
 	// The case claim checks employee, session, task, mission, epoch and case
 	// status under the company writer fence. The payload cannot choose a path
 	// outside the checkout or name another case, repository, command or image.
+	if name == "repository_exec" && t.Maintenance.SupervisorPhase == "" {
+		// Reject a malformed or escaping request before any claim or engine access.
+		var pre struct {
+			Command        []string `json:"command"`
+			Dir            string   `json:"dir"`
+			TimeoutSeconds int      `json:"timeoutSeconds"`
+		}
+		if err := decodeRepositoryArguments(raw, &pre); err != nil {
+			return ToolResult{}, err
+		}
+		if _, err := maintenance.ValidateExecRequest(maintenance.ExecRequest{Command: pre.Command, Dir: pre.Dir, TimeoutSeconds: pre.TimeoutSeconds}); err != nil {
+			return ToolResult{}, core.Malformed
+		}
+	}
 	var c MaintenanceCase
 	var revision string
 	var err error
@@ -206,14 +220,19 @@ func (t EmployeeTools) callMaintenanceTool(ctx context.Context, name, key string
 		}
 		err = engine.Edit(ctx, id, *args.Path, *args.Before, *args.After)
 	case "repository_exec":
-		var args struct{ Command []string }
+		var args struct {
+			Command        []string `json:"command"`
+			Dir            string   `json:"dir"`
+			TimeoutSeconds int      `json:"timeoutSeconds"`
+		}
 		if err := decodeRepositoryArguments(raw, &args); err != nil {
 			return ToolResult{}, err
 		}
-		if maintenance.ValidateExecCommand(args.Command) != nil {
+		execReq, validateErr := maintenance.ValidateExecRequest(maintenance.ExecRequest{Command: args.Command, Dir: args.Dir, TimeoutSeconds: args.TimeoutSeconds})
+		if validateErr != nil {
 			return ToolResult{}, core.Malformed
 		}
-		result, execErr := engine.Exec(ctx, id, args.Command)
+		result, execErr := engine.RunExec(ctx, id, execReq)
 		if execErr == nil {
 			result.Output = maintenanceLogExcerpt(result.Output)
 			data = result

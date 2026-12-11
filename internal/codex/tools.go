@@ -178,6 +178,8 @@ func buildTools(definitions []peerToolDefinition, product bool) []any {
 			required = []string{"kind", "summary", "facts", "decisions", "rejected", "evidence_refs"}
 		} else if d.name == "repository_read" {
 			required = []string{"path"}
+		} else if d.name == "repository_exec" {
+			required = []string{"command"}
 		} else if d.name == "repository_diff" {
 			required = []string{}
 		} else {
