@@ -406,11 +406,16 @@ func (k *Kernel) TXConfirmStopped(ctx context.Context, b Binding, proof runner.S
 				return Receipt{}, e
 			}
 			marker, note, limit = noSubmitRetryPolicy(providerFailed, maintenanceEngineer)
-			if _, e = tx.Exec(ctx, `UPDATE tasks SET
- state=CASE WHEN (length(flow_note)-length(replace(flow_note,$3,'')))/length($3) < $5 THEN 'ready' ELSE 'blocked' END,
- flow_note=CASE WHEN (length(flow_note)-length(replace(flow_note,$3,'')))/length($3) < $5 THEN flow_note||chr(10)||$3||' '||$4 ELSE flow_note END
- WHERE company_id=$1 AND id=$2 AND state='working'`, b.scope.company, b.task, marker, note, limit); e != nil {
+			var flowNote string
+			e = tx.QueryRow(ctx, "SELECT flow_note FROM tasks WHERE company_id=$1 AND id=$2 AND state='working' FOR UPDATE", b.scope.company, b.task).Scan(&flowNote)
+			if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 				return Receipt{}, e
+			}
+			if e == nil {
+				nextState, nextNote := nextRetryState(flowNote, marker, note, limit)
+				if _, e = tx.Exec(ctx, "UPDATE tasks SET state=$3,flow_note=$4 WHERE company_id=$1 AND id=$2 AND state='working'", b.scope.company, b.task, nextState, nextNote); e != nil {
+					return Receipt{}, e
+				}
 			}
 		}
 		return Receipt{ID: b.session, Status: "stopped"}, nil
