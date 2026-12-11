@@ -12,6 +12,8 @@ import type {EmployeeDraft, Freshness} from '../domain/workbench';
 import {labelErrorMessage} from '../domain/display-labels';
 import {evolutionRoster} from '../domain/maintenance';
 import {getDesktopRuntime, isDesktopHost, listenForDesktopEvent, openDesktopLogs, quitDesktop, requestQuit, restartLocalServices, setLastCompany, type DesktopRuntimeSnapshot} from '../lib/desktop-bridge';
+import {startFrontendOverrideCheck} from '../lib/frontend-override';
+import {readLaunchSession, type LaunchSession} from '../lib/frontend-launch';
 import {ActivityPage} from '../pages/ActivityPage';
 import {CompanyOverviewPage} from '../pages/CompanyOverviewPage';
 import {CompanyPurposeField} from '../components/company-purpose-field/CompanyPurposeField';
@@ -34,8 +36,10 @@ function NotAvailablePage() {
 }
 
 export function App() {
+  const [launch] = useState<LaunchSession | null>(() => (isDesktopHost() ? null : readLaunchSession()));
   if (isDemoRequested()) return <DemoApp />;
   if (isDesktopHost()) return <DesktopRuntimeGate />;
+  if (launch !== null) return <BackendOriginRuntime session={launch} />;
   const companyId = browserApi.mode === 'real' ? import.meta.env.VITE_WORKBENCH_COMPANY_ID ?? null : FIXTURE_COMPANY_ID;
   return (
     <QueryClientProvider client={queryClient}>
@@ -139,6 +143,15 @@ function DesktopRuntimeGate() {
     }
   }, []);
 
+  const overrideApiBaseUrl = runtime?.api_base_url ?? null;
+  const overrideToken = runtime?.session_token ?? null;
+  const overrideFirstRun = runtime?.first_run_required ?? true;
+  const overrideCompany = runtime?.last_company_id ?? null;
+  useEffect(() => {
+    if (overrideApiBaseUrl === null || overrideToken === null || overrideFirstRun) return;
+    startFrontendOverrideCheck(overrideApiBaseUrl, overrideToken, overrideCompany);
+  }, [overrideApiBaseUrl, overrideToken, overrideFirstRun, overrideCompany]);
+
   if (error !== null || runtime?.startup_stage === 'failed') {
     return <DesktopFailurePage message={error ?? runtime?.diagnostics ?? '桌面服务启动失败'} onRetry={() => { void restartLocalServices().then(setRuntime).catch(errorValue => setError(errorValue instanceof Error ? errorValue.message : '重启本地服务失败')); }} onOpenLogs={() => { void openDesktopLogs(); }} />;
   }
@@ -170,6 +183,33 @@ function DesktopCompanyResolver({api, runtime}: Readonly<{api: WorkbenchApi; run
   if (error !== null) return <DesktopFailurePage message={error} onRetry={() => window.location.reload()} onOpenLogs={() => { void openDesktopLogs(); }} />;
   if (companyId === null) return <DesktopStartupPage runtime={runtime} />;
   return <QueryClientProvider client={queryClient}><BrowserRouter><WorkbenchRuntime api={api} companyId={companyId} /></BrowserRouter></QueryClientProvider>;
+}
+
+function BackendOriginRuntime({session}: Readonly<{session: LaunchSession}>) {
+  const api = useMemo(() => new RealWorkbenchApi('/api/workbench', true, session.token), [session.token]);
+  return <QueryClientProvider client={queryClient}><BrowserRouter><LaunchCompanyResolver api={api} initialCompanyId={session.companyId} /></BrowserRouter></QueryClientProvider>;
+}
+
+function LaunchCompanyResolver({api, initialCompanyId}: Readonly<{api: WorkbenchApi; initialCompanyId: string | null}>) {
+  const [companyId, setCompanyId] = useState<string | null>(initialCompanyId);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (companyId !== null) return;
+    let cancelled = false;
+    void api.listCompanies().then(companies => {
+      if (cancelled) return;
+      const first = companies.find(company => company.state === 'active') ?? companies[0];
+      if (first === undefined) {
+        setError('当前没有公司，请回到桌面窗口重新进入首次设置');
+        return;
+      }
+      setCompanyId(first.id);
+    }).catch(readError => { if (!cancelled) setError(readError instanceof Error ? readError.message : '读取公司目录失败'); });
+    return () => { cancelled = true; };
+  }, [api, companyId]);
+  if (error !== null) return <main className={styles.desktopGate}><p className={styles.eyebrow}>诊断</p><h1>无法进入工作台</h1><p className={styles.desktopGateLead}>{labelErrorMessage(error)}</p><div className={styles.wizardActions}><button className={styles.commandButton} onClick={() => window.location.reload()} type="button">重试</button></div></main>;
+  if (companyId === null) return <main className={styles.desktopGate}><p className={styles.eyebrow}>启动</p><h1>正在连接公司</h1></main>;
+  return <WorkbenchRuntime api={api} companyId={companyId} />;
 }
 
 function DesktopStartupPage({runtime}: Readonly<{runtime: DesktopRuntimeSnapshot | null}>) {

@@ -146,12 +146,13 @@ func serveWorkbench() error {
 	shutdownRequested := make(chan struct{}, 1)
 	router := http.NewServeMux()
 	router.Handle("/api/workbench/", workbench.NewHandler(store, commandService))
+	frontendHandler, frontendOverride := desktop.FrontendOverride(os.Getenv("POLIS_FRONTEND_DIR"))
 	router.HandleFunc("/healthz", func(response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
 			response.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		writeJSON(response, http.StatusOK, map[string]string{"service": "polis_backend", "status": "ready", "version": "0.9.0", "runtimeRevision": core.MaintenanceRevision})
+		writeJSON(response, http.StatusOK, map[string]any{"service": "polis_backend", "status": "ready", "version": "0.9.0", "runtimeRevision": core.MaintenanceRevision, "frontendOverride": frontendOverride})
 	})
 	router.HandleFunc("/api/desktop/active-work", func(response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
@@ -178,7 +179,7 @@ func serveWorkbench() error {
 	})
 	server := &http.Server{
 		Addr:              address,
-		Handler:           desktop.Middleware(os.Getenv("POLIS_DESKTOP_SESSION_TOKEN"), router),
+		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		MaxHeaderBytes:    64 * 1024,
@@ -187,6 +188,7 @@ func serveWorkbench() error {
 	if err != nil {
 		return fmt.Errorf("workbench listen: %w", err)
 	}
+	server.Handler = desktop.MiddlewareWithFrontendOrigins(os.Getenv("POLIS_DESKTOP_SESSION_TOKEN"), frontendHandler, desktop.SelfOrigins(listener.Addr().String(), frontendOverride), router)
 	serverErrors := make(chan error, 1)
 	go func() {
 		serverErrors <- server.Serve(listener)
