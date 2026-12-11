@@ -144,6 +144,8 @@ func (t EmployeeTools) call(ctx context.Context, name, key string, raw []byte) (
 			return ToolResult{}, core.Denied
 		}
 		return t.callMissionTool(ctx, name, key, raw)
+	case "command_run":
+		return t.callProductCommand(ctx, raw)
 	case "work_current", "context_read", "workspace_read":
 		var args struct{}
 		if e := strictArgs(raw, &args); e != nil {
