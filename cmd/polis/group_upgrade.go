@@ -28,11 +28,17 @@ const incorporated = "4a1c2aa986d0bf1e41cb241a759155e56d95c636"
 
 var revisionID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+// errInstallerRequired marks a promoted baseline that cannot ship by replacing
+// polis.exe alone; it waits for the next installer instead of being retried.
+var errInstallerRequired = errors.New("change requires an installer")
+
 type groupVersion struct{ Commit, Digest string }
 type groupSelection struct {
 	Stock             string
 	Current, Previous groupVersion
 	Failed            string
+	// AwaitingInstaller is the baseline commit whose changes need a new installer.
+	AwaitingInstaller string
 	Confirmed         bool
 }
 type groupHost struct {
@@ -198,7 +204,11 @@ func serveGroup() error {
 			}
 		case r := <-build:
 			build = nil
-			if r.err != nil {
+			if errors.Is(r.err, errInstallerRequired) {
+				log.Print("group build awaiting installer: ", r.source)
+				g.state.AwaitingInstaller = r.source
+				_ = g.save()
+			} else if r.err != nil {
 				log.Print("group build deferred: ", r.err)
 				retry = time.Now().Add(5 * time.Minute)
 			} else {
@@ -235,7 +245,7 @@ func serveGroup() error {
 			err = g.db.QueryRow(ctx, `SELECT co.evolution_base_commit FROM companies co JOIN maintenance_cases c ON c.company_id=co.id AND c.id=co.evolution_base_case_id
  WHERE co.id=$1 AND co.state='active' AND co.self_evolution AND co.evolution_enabled AND c.passed AND c.is_evolution AND c.status='approved' AND c.trial_status='promoted'
  AND c.candidate_commit=co.evolution_base_commit AND c.reviewed_commit=c.candidate_commit`, company).Scan(&sha)
-			if err != nil || !revisionID.MatchString(sha) || sha == g.state.Current.Commit || sha == g.state.Failed {
+			if err != nil || !revisionID.MatchString(sha) || sha == g.state.Current.Commit || sha == g.state.Failed || sha == g.state.AwaitingInstaller {
 				continue
 			}
 			if ready != nil && ready.source != sha {
@@ -318,6 +328,41 @@ func (g *groupHost) idleStop(ctx context.Context, expected string) (stopped bool
 	}
 }
 
+// hotUpgradable reports changes that ship by replacing polis.exe alone: Go
+// sources under internal/ and frontend sources (embedded via internal/webui).
+// Frontend dependency manifests need a rebuilt node image, so they do not.
+func hotUpgradable(path string) bool {
+	switch {
+	case strings.HasPrefix(path, "internal/") && strings.HasSuffix(path, ".go"):
+		return true
+	case path == "internal/webui/dist/.gitkeep":
+		return true
+	case path == "frontend/package.json" || path == "frontend/package-lock.json":
+		return false
+	case strings.HasPrefix(path, "frontend/"):
+		return !strings.Contains(path, "node_modules/")
+	}
+	return false
+}
+
+// integrationTree merges head into stock from their real common ancestor.
+// The candidate may branch from an earlier installed release than the current
+// stock, so the fixed incorporated commit (not in a newer stock's history) must
+// not be used as the merge base.
+func (g *groupHost) integrationTree(ctx context.Context, stock, head string) (string, error) {
+	base, err := g.git(ctx, "merge-base", stock, head)
+	if err != nil || !revisionID.MatchString(base) {
+		return "", errors.New("release integration conflict")
+	}
+	// Source snapshots are captured with the operator's CRLF checkout while
+	// promoted candidates use LF; line endings alone must not block a release.
+	tree, err := g.git(ctx, "merge-tree", "--write-tree", "-X", "ignore-cr-at-eol", "--merge-base="+base, stock, head)
+	if err != nil || !revisionID.MatchString(tree) {
+		return "", errors.New("release integration conflict")
+	}
+	return tree, nil
+}
+
 func (g *groupHost) build(ctx context.Context, head, stock string) (groupVersion, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
@@ -327,11 +372,9 @@ func (g *groupHost) build(ctx context.Context, head, stock string) (groupVersion
 		if _, err = g.git(ctx, "merge-base", "--is-ancestor", incorporated, head); err != nil {
 			return v, errors.New("unknown group source lineage")
 		}
-		// Source snapshots are captured with the operator's CRLF checkout while
-		// promoted candidates use LF; line endings alone must not block a release.
-		tree, err := g.git(ctx, "merge-tree", "--write-tree", "-X", "ignore-cr-at-eol", "--merge-base="+incorporated, stock, head)
-		if err != nil || !revisionID.MatchString(tree) {
-			return v, errors.New("release integration conflict")
+		tree, err := g.integrationTree(ctx, stock, head)
+		if err != nil {
+			return v, err
 		}
 		rev, err = g.git(ctx, "-c", "user.name=Polis", "-c", "user.email=polis@users.noreply.github.com", "commit-tree", tree, "-p", head, "-p", stock, "-m", "Integrate installed group release")
 		if err != nil {
@@ -346,8 +389,8 @@ func (g *groupHost) build(ctx context.Context, head, stock string) (groupVersion
 		return v, err
 	}
 	for _, path := range strings.Fields(paths) {
-		if !strings.HasPrefix(path, "internal/") || !strings.HasSuffix(path, ".go") {
-			return v, errors.New("change requires an installer")
+		if !hotUpgradable(path) {
+			return v, errInstallerRequired
 		}
 	}
 	archive, err := os.CreateTemp(g.root, "source-*.tar")
@@ -362,6 +405,22 @@ func (g *groupHost) build(ctx context.Context, head, stock string) (groupVersion
 		return v, err
 	}
 	archive.Seek(0, 0)
+	// Build the embedded frontend offline with the dependencies baked into the
+	// node image, then hand the complete source (with dist) to the Go builder.
+	built, err := os.CreateTemp(g.root, "built-*.tar")
+	if err != nil {
+		return v, err
+	}
+	defer os.Remove(built.Name())
+	defer built.Close()
+	cmd = exec.CommandContext(ctx, "docker", "--host", "npipe:////./pipe/dockerDesktopLinuxEngine", "run", "--rm", "-i", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534", "--memory=3g", "--cpus=2", "--pids-limit=256", "--tmpfs", "/tmp:exec,mode=1777,size=2g", "-e", "HOME=/tmp", "-e", "npm_config_cache=/tmp/npm", "-w", "/tmp", "--entrypoint=/bin/sh", "polis-maintenance-node:local", "-c",
+		`set -e; mkdir src; cd src; tar xf -; mkdir frontend/node_modules; for e in /deps/node_modules/* /deps/node_modules/.bin; do ln -s "$e" frontend/node_modules/; done; (cd frontend && npm run build >&2); rm -rf frontend/node_modules; test -f internal/webui/dist/index.html; tar cf - .`)
+	cmd.Stdin = archive
+	cmd.Stdout = built
+	if err = cmd.Run(); err != nil {
+		return v, errors.New("isolated frontend build failed")
+	}
+	built.Seek(0, 0)
 	tmp, err := os.CreateTemp(g.root, "build-*.exe")
 	if err != nil {
 		return v, err
@@ -369,7 +428,7 @@ func (g *groupHost) build(ctx context.Context, head, stock string) (groupVersion
 	defer os.Remove(tmp.Name())
 	cmd = exec.CommandContext(ctx, "docker", "--host", "npipe:////./pipe/dockerDesktopLinuxEngine", "run", "--rm", "-i", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534", "--memory=3g", "--cpus=2", "--pids-limit=256", "--tmpfs", "/tmp:exec,mode=1777,size=2g", "-e", "HOME=/tmp", "-w", "/tmp", "--entrypoint=/bin/sh", "polis-maintenance-go:local", "-c",
 		`set -e; mkdir src; cd src; tar xf -; GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-X polis/internal/core.MaintenanceRevision=$1" -o /tmp/polis.exe ./cmd/polis; go test -count=1 ./... >&2; cat /tmp/polis.exe`, "build", rev)
-	cmd.Stdin = archive
+	cmd.Stdin = built
 	cmd.Stdout = tmp
 	err = cmd.Run()
 	tmp.Close()

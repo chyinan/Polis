@@ -3,6 +3,7 @@ package desktop
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"path"
 	"strings"
@@ -12,7 +13,9 @@ import (
 // enforces the narrow local Origin policy. Tokenless browser mode remains
 // loopback-only at server startup and cannot accept foreign-origin writes.
 func Middleware(token string, next http.Handler) http.Handler {
-	return MiddlewareWithFrontend(token, nil, next)
+	// Static UI reads (GET/HEAD outside /api/ and /healthz) carry no authority
+	// and reach next without the token so the desktop window can load the UI.
+	return MiddlewareWithFrontendOrigins(token, next, nil, next)
 }
 
 // MiddlewareWithFrontend behaves like Middleware and additionally serves the
@@ -30,7 +33,7 @@ func MiddlewareWithFrontend(token string, frontend http.Handler, next http.Handl
 func MiddlewareWithFrontendOrigins(token string, frontend http.Handler, extraOrigins []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		origin := request.Header.Get("Origin")
-		if !AllowedOrigin(origin) && !originInList(origin, extraOrigins) {
+		if !AllowedOrigin(origin) && !originInList(origin, extraOrigins) && !SameLoopbackOrigin(origin, request.Host) {
 			writeError(response, http.StatusForbidden, "desktop origin is not allowed")
 			return
 		}
@@ -71,6 +74,20 @@ func isStaticFrontendRequest(request *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// SameLoopbackOrigin accepts requests from the page served by this listener
+// itself (http://127.0.0.1:<port>), and only on loopback hosts.
+func SameLoopbackOrigin(origin, host string) bool {
+	if origin == "" || origin != "http://"+host {
+		return false
+	}
+	h, _, err := net.SplitHostPort(host)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(h)
+	return h == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 func writeError(response http.ResponseWriter, status int, message string) {

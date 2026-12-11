@@ -178,6 +178,7 @@ const evolutionReasons: Readonly<Record<string, string>> = {
   trial_workload_failed: '候选版本未通过业务场景测试',
   trial_approval_failed: '候选版本审核记录不匹配',
   trial_source_failed: '试跑源码准备失败',
+  trial_scope_failed: '改动超出自动试跑范围（desktop/、scripts/ 等需要新安装包），本轮已结束',
   trial_cleanup_failed: '试跑环境清理失败',
   trial_database_failed: '试跑数据库启动失败',
   trial_proxy_failed: '试跑连接失败',

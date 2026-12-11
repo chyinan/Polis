@@ -22,6 +22,8 @@ function Invoke-Git {
 }
 
 function Test-ProductFile([string] $path) {
+    # go:embed in internal/webui needs the dist directory to exist; keep only its placeholder.
+    if ($path -ceq 'internal/webui/dist/.gitkeep') { return $true }
     if ($path -match '(^|/)(\.|node_modules/|target/|dist/)' -or $path -match '[\\:\r\n]') { return $false }
     return (
         $path -match '^(go\.mod|go\.sum|README\.md|AGENTS\.md|sqlc\.yaml)$' -or
@@ -201,6 +203,11 @@ $settings = @{
 }
 if (!$env:POLIS_PROVIDER_TOOL_CALL_LIMIT) { $settings.POLIS_PROVIDER_TOOL_CALL_LIMIT = '48' }
 $desktop = Join-Path $product 'desktop\src-tauri\target\release\polis-desktop.exe'
+if ($env:CARGO_TARGET_DIR) {
+    # tauri build honours CARGO_TARGET_DIR, so the freshest shell lands there.
+    $cargoDesktop = Join-Path $env:CARGO_TARGET_DIR 'release\polis-desktop.exe'
+    if ([IO.File]::Exists($cargoDesktop)) { $desktop = $cargoDesktop }
+}
 $stockManifest = Join-Path $DataRoot 'stock-backend.json'
 $activeManifest = Join-Path $DataRoot 'company-active-backend.json'
 Assert-PlainPath $stockManifest

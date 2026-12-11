@@ -158,6 +158,7 @@ func trialFailure(stderr []byte) error {
 		"proxy_image": "nginx:1.27-alpine 镜像", "frontend_image": "polis-maintenance-node:local 镜像（运行 prepare-maintenance-image.ps1 生成）", "build": "候选构建", "database": "临时数据库",
 		"migration": "数据库迁移", "proxy": "本地试跑入口", "health": "候选启动与版本检查",
 		"workload": "候选工作负载", "cleanup": "临时环境清理",
+		"scope": "改动范围（只允许 Go 后端、SQL 迁移与前端文件）",
 	}
 	for _, line := range strings.Split(string(stderr), "\n") {
 		stage, found := strings.CutPrefix(strings.TrimSpace(line), "POLIS_TRIAL_ERROR ")

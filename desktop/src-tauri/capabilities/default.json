@@ -3,5 +3,18 @@
   "identifier": "default",
   "description": "Polis desktop capability boundary",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": [
+    "core:default",
+    "allow-get-desktop-runtime",
+    "allow-recheck-provider",
+    "allow-set-last-company",
+    "allow-restart-local-services",
+    "allow-request-quit",
+    "allow-quit-app",
+    "allow-open-logs",
+    "allow-diagnostic-summary",
+    "allow-maintenance-version-available",
+    "allow-run-maintenance-version"
+  ]
 }

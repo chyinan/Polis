@@ -19,6 +19,7 @@ import (
 	"polis/internal/kernel"
 	"polis/internal/provider"
 	"polis/internal/webmcp"
+	"polis/internal/webui"
 	"polis/internal/workbench"
 	"syscall"
 	"time"
@@ -147,6 +148,11 @@ func serveWorkbench() error {
 	router := http.NewServeMux()
 	router.Handle("/api/workbench/", workbench.NewHandler(store, commandService))
 	frontendHandler, frontendOverride := desktop.FrontendOverride(os.Getenv("POLIS_FRONTEND_DIR"))
+	if !frontendOverride {
+		// Embedded frontend: backend upgrades ship the UI. The middleware only
+		// hands it tokenless GET/HEAD outside /api/ and /healthz.
+		frontendHandler = webui.Handler()
+	}
 	router.HandleFunc("/healthz", func(response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
 			response.WriteHeader(http.StatusMethodNotAllowed)

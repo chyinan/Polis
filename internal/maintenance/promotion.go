@@ -145,6 +145,24 @@ func coversPackage(patterns []string, dir string) bool {
 // test-only changes and moving a file within a package cannot trigger a
 // deployment. SQL migrations under db/migrations/ and frontend/ sources are
 // also promotable; the trial applies and builds them before activation.
+// trialScopePath mirrors the regular expression of Assert-GoChanges in
+// scripts/try-maintenance-version.ps1:
+// ^(?:(?:internal|cmd/polis)/.+\.go|db/migrations/[^/]+\.sql|frontend/(?!node_modules/|dist/).+)$
+func trialScopePath(name string) bool {
+	for _, prefix := range []string{"internal/", "cmd/polis/"} {
+		if rest, ok := strings.CutPrefix(name, prefix); ok && len(rest) > len(".go") && strings.HasSuffix(rest, ".go") {
+			return true
+		}
+	}
+	if rest, ok := strings.CutPrefix(name, "db/migrations/"); ok {
+		return len(rest) > len(".sql") && strings.HasSuffix(rest, ".sql") && !strings.Contains(rest, "/")
+	}
+	if rest, ok := strings.CutPrefix(name, "frontend/"); ok {
+		return rest != "" && !strings.HasPrefix(rest, "node_modules/") && !strings.HasPrefix(rest, "dist/")
+	}
+	return false
+}
+
 func (e Engine) checkBackendChanges(ctx context.Context, c Candidate, patterns []string) error {
 	raw, err := e.git(ctx, e.Repository, diffLimit, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", c.BaseCommit, c.CandidateCommit, "--")
 	if err != nil {
@@ -161,11 +179,15 @@ func (e Engine) checkBackendChanges(ctx context.Context, c Candidate, patterns [
 		if _, err := workspacePath(name, false); err != nil {
 			return err
 		}
-		// The operator allows employees to change any directory. Non-Go-backend
-		// files (frontend, migrations, desktop shell, scripts, docs, ...) are
-		// promotable as long as they are ordinary files; Go backend sources
-		// below still need verification coverage and a real declaration change.
+		// Review must accept exactly what the isolated trial accepts
+		// (Assert-GoChanges in scripts/try-maintenance-version.ps1); otherwise an
+		// approved candidate can never pass the trial. Non-Go files must be SQL
+		// migrations or frontend sources and must be ordinary files; Go backend
+		// sources below still need verification coverage and a real declaration change.
 		if !((strings.HasPrefix(name, "internal/") || strings.HasPrefix(name, "cmd/polis/")) && strings.HasSuffix(name, ".go")) {
+			if !trialScopePath(name) {
+				return fmt.Errorf("%w：%s 不在自动试跑范围内（只允许 internal/、cmd/polis/ 下的 Go 源码、db/migrations/*.sql 与 frontend/ 文件；desktop/、scripts/ 等改动需要新安装包）", ErrIneligibleChange, name)
+			}
 			fields := strings.Fields(strings.TrimPrefix(rows[i], ":"))
 			if len(fields) != 5 || (fields[4] != "A" && fields[4] != "M" && fields[4] != "D") {
 				return fmt.Errorf("unsupported source change: %s", name)

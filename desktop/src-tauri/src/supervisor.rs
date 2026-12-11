@@ -144,6 +144,9 @@ impl Supervisor {
         self.snapshot.api_base_url = Some(endpoint);
         self.snapshot.session_token = Some(token);
         self.snapshot.backend.state = "ready".to_string();
+        if let (Some(endpoint), Some(token)) = (self.api_base_url.clone(), self.token.clone()) {
+            open_embedded_ui(&self.app, &endpoint, &token);
+        }
         self.set_stage("checking_ai_runtime");
 
         self.snapshot.event_stream = ServiceSnapshot {
@@ -864,6 +867,21 @@ fn wait_for_http(endpoint: &str, path: &str, token: &str, timeout: Duration) -> 
             ));
         }
         thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Load the UI embedded in polis.exe so backend upgrades also ship the
+/// frontend. A backend without an embedded build answers 404 and the window
+/// keeps the UI bundled with the desktop installer.
+fn open_embedded_ui(app: &AppHandle, endpoint: &str, token: &str) {
+    if request_raw(endpoint, "GET", "/", token, &[]).is_err() {
+        return;
+    }
+    let Ok(url) = tauri::Url::parse(&format!("{endpoint}/")) else {
+        return;
+    };
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.navigate(url);
     }
 }
 

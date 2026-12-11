@@ -191,6 +191,8 @@ if (!$CheckTrialReady) {
     }
 }
 if ($ActivateForMaintenance -or $AutomaticTrial) {
+    # Out-of-scope changes are permanent for this candidate; report them separately.
+    $stage = 'scope'
     Assert-GoChanges $evidence.baseCommit $candidate
 }
 if ($ActivateForMaintenance) {

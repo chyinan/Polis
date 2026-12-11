@@ -184,7 +184,7 @@ func (k *Kernel) FinishEvolutionTrial(ctx context.Context, companyID, caseID, ca
 			status = "retry"
 		case "trial_failed", "trial_build_failed", "trial_migration_failed", "trial_health_failed",
 			"ineligible_change", "insufficient_regression_evidence", "insufficient_verification_coverage", "evidence_mismatch",
-			"trial_workload_failed", "trial_approval_failed", "stale_base":
+			"trial_workload_failed", "trial_approval_failed", "trial_scope_failed", "stale_base":
 		default:
 			reason, code = "trial_failed", "trial_failed"
 		}
