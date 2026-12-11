@@ -172,6 +172,10 @@ WHERE q.company_id=$1 AND q.task_id=$2`, b.scope.company, task.ID).Scan(&existin
 		if !errors.Is(changeErr, pgx.ErrNoRows) {
 			return Receipt{}, changeErr
 		}
+		// A delegating employee must not submit while its children are open.
+		if checkErr = k.requireDelegationsJoined(ctx, tx, b.scope, task); checkErr != nil {
+			return Receipt{}, checkErr
+		}
 		qualification, checkErr := k.currentProductValidation(ctx, tx, b, task, digest)
 		if checkErr != nil {
 			return Receipt{}, checkErr
