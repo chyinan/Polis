@@ -44,6 +44,15 @@ func (s *Service) RunMaintenanceDispatcher(ctx context.Context) {
 		}
 		reporting.Go(func() { s.runPublisher(ctx) })
 		reporting.Go(func() { runDispatchLoop(ctx, "employee handoffs", workers.dispatchReportingWork) })
+		reporting.Go(func() {
+			runDispatchLoop(ctx, "stop sweep", func(ctx context.Context) error {
+				n, err := s.runtime.SweepAbandonedStops(ctx, workers.ownsSession)
+				if n > 0 {
+					slog.Warn("finalized abandoned worker stops", "count", n)
+				}
+				return err
+			})
+		})
 	}
 	runDispatchLoop(ctx, "maintenance", s.dispatchQueuedMaintenance)
 	reporting.Wait()

@@ -34,15 +34,17 @@ func (k *Kernel) notifyDelegatorTerminal(ctx context.Context, tx pgx.Tx, s Scope
 		return peerInboxAddress{}, nil
 	}
 	var parentID string
-	var generation int64
+	// flow_generation is NULL for tasks that were never delegated; scanning it
+	// into a plain int64 failed and rolled back the caller's stop confirmation.
+	var generation *int64
 	if err := tx.QueryRow(ctx, "SELECT COALESCE(flow_parent,''),flow_generation FROM tasks WHERE company_id=$1 AND id=$2", s.company, child.ID).Scan(&parentID, &generation); err != nil {
 		return peerInboxAddress{}, err
 	}
-	if parentID == "" {
+	if parentID == "" || generation == nil {
 		return peerInboxAddress{}, nil
 	}
 	var parentOwner string
-	err := tx.QueryRow(ctx, "SELECT owner FROM tasks WHERE company_id=$1 AND id=$2 AND generation=$3", s.company, parentID, generation).Scan(&parentOwner)
+	err := tx.QueryRow(ctx, "SELECT owner FROM tasks WHERE company_id=$1 AND id=$2 AND generation=$3", s.company, parentID, *generation).Scan(&parentOwner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return peerInboxAddress{}, nil
 	}

@@ -61,3 +61,63 @@ func (k *Kernel) recoverDesktopEvolution(ctx context.Context, tx pgx.Tx) error {
 	}
 	return nil
 }
+
+// SweepAbandonedStops finalizes sessions of this incarnation that are left in
+// 'stopping' after the owning worker's stop confirmation failed. owned reports
+// sessions whose cleanup is still in progress; those are never touched. Only an
+// exited provider process counts as proof (an inaccessible PID does not).
+func (k *Kernel) SweepAbandonedStops(ctx context.Context, owned func(session string) bool) (int, error) {
+	rows, err := k.pool.Query(ctx, `SELECT company_id,id,employee_id,task_id,process_pid FROM worker_sessions
+ WHERE state='stopping' AND incarnation=$1 AND process_pid BETWEEN 1 AND 4294967295`, k.incarnation)
+	if err != nil {
+		return 0, err
+	}
+	type session struct {
+		company, id, employee, task string
+		pid                         uint32
+	}
+	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (session, error) {
+		var s session
+		err := r.Scan(&s.company, &s.id, &s.employee, &s.task, &s.pid)
+		return s, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	swept := 0
+	for _, s := range items {
+		if owned(s.id) || !desktopProcessGone(s.pid) {
+			continue
+		}
+		ok, err := k.sweepStop(ctx, s.company, s.id, s.employee, s.task, s.pid)
+		if err != nil {
+			return swept, err
+		}
+		if ok {
+			swept++
+		}
+	}
+	return swept, nil
+}
+
+func (k *Kernel) sweepStop(ctx context.Context, company, id, employee, task string, pid uint32) (bool, error) {
+	tx, err := k.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, "UPDATE worker_sessions SET state='stopped',stop_receipt='stop sweep: absent process after unconfirmed cleanup' WHERE company_id=$1 AND id=$2 AND state='stopping' AND process_pid=$3", company, id, int64(pid))
+	if err != nil || tag.RowsAffected() != 1 {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE tasks t SET state='ready',
+ flow_note=CASE WHEN t.flow_note LIKE '%Resume saved changes.%' THEN t.flow_note ELSE t.flow_note || ' Resume saved changes. Inspect repository_diff and rerun repository_verify before editing.' END
+ WHERE t.company_id=$1 AND t.id=$2 AND t.state='working'
+ AND NOT EXISTS (SELECT 1 FROM worker_sessions s WHERE s.company_id=t.company_id AND s.task_id=t.id AND s.state<>'stopped')`, company, task); err != nil {
+		return false, err
+	}
+	if err = appendEvent(ctx, tx, Scope{company}, "worker.recovered", Receipt{ID: id, Employee: employee, Status: "stopped"}); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}

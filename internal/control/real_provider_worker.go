@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync"
@@ -389,7 +390,7 @@ func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker 
 	var usage map[string]any
 	if err := worker.session.Initialize(ctx, profile.TransportPolicy); err != nil {
 		_, _ = a.kernel.TXRecordProviderInitializationFailure(context.Background(), worker.binding, initializationFailureEvidence(worker.session, err), "provider-initialization-failed-"+worker.binding.SessionID())
-		_ = a.cleanup(context.Background(), key, worker)
+		a.cleanupAndLog(key, worker)
 		return
 	}
 	thread, threadErr := worker.session.StartThread(ctx, provider.ThreadStartOptions{Model: profile.Model, Effort: profile.Effort, Tools: worker.runtime.ToolSurface().Tools})
@@ -399,7 +400,7 @@ func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker 
 			"reason_code":  "thread_start_failed",
 			"safe_message": "provider thread/start failed before a turn was started",
 		}, "provider-thread-start-failed-"+worker.binding.SessionID())
-		_ = a.cleanup(context.Background(), key, worker)
+		a.cleanupAndLog(key, worker)
 		return
 	}
 	prompt := "Read your assigned task and its workspace. Follow the mission goal using the registered Polis tools. Submit your own artifact when the requested work is complete. If blocked or asked to hand off, record progress and stop."
@@ -454,7 +455,7 @@ func (a *RealProviderWorkerAdapter) run(ctx context.Context, key string, worker 
 		state, outcome = "failed", turn.Outcome
 	}
 	_, _ = a.kernel.TXRecordProviderTerminal(context.Background(), worker.binding, state, outcome, usage, "provider-terminal-"+worker.binding.SessionID())
-	_ = a.cleanup(context.Background(), key, worker)
+	a.cleanupAndLog(key, worker)
 }
 
 func initializationFailureEvidence(session provider.Session, err error) map[string]any {
@@ -550,6 +551,26 @@ func (a *RealProviderWorkerAdapter) cleanup(ctx context.Context, key string, wor
 	worker.mu.Lock()
 	defer worker.mu.Unlock()
 	return worker.cleanupErr
+}
+
+// cleanupAndLog surfaces cleanup failures that used to be discarded; a session
+// left in 'stopping' is finalized later by the kernel stop sweep.
+func (a *RealProviderWorkerAdapter) cleanupAndLog(key string, worker *providerWorker) {
+	if err := a.cleanup(context.Background(), key, worker); err != nil {
+		slog.Error("worker cleanup failed; stop sweep will finalize once the process is gone", "session", worker.binding.SessionID(), "error", err)
+	}
+}
+
+// ownsSession reports whether a worker of this adapter still manages the session.
+func (a *RealProviderWorkerAdapter) ownsSession(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, w := range a.workers {
+		if w.binding.SessionID() == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *RealProviderWorkerAdapter) stopUnactivated(ctx context.Context, binding kernel.Binding, session provider.Session) error {
